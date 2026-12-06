@@ -47,7 +47,7 @@ b14_kind() {  # <file>: what its first line says it is: bash (exactly #!/bin/bas
 }
 
 # The shell B14 runs scripts under. /bin/bash is bash 3.2.57 on macOS, and the spec pins 3.2; a host whose /bin/bash is newer (every
-# Linux) builds a 3.2 of its own and names it in VELO_TEST_BASH32 (.github/ci/build-bash32.sh does that for CI). B14_BASH is the
+# Linux) has no 3.2: tests/test_velo_task_bash32.sh then skips loudly, and the macOS CI shards run it; VELO_TEST_BASH32 names a 3.2 you built. B14_BASH is the
 # suites' own override, for the proof that a bash 5 turns the premise red. With neither set the premise check says what to do.
 BASH32_DEFAULT="${VELO_TEST_BASH32:-/bin/bash}"
 

@@ -28,6 +28,13 @@ trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 MUT_PATHS="bin tests/bash32-sweep.sh tests/fixtures/velo-task/bash4-seeded.sh tests/fixtures/velo-task/fake-bash5.sh"
 . "$HERE/mutation-lib.sh"
 . "$HERE/bash32-sweep.sh"   # in this shell only for BASH4_PIECES, to give every piece its blind-mutant proof; the checks source $R's own
+# B14 pins the real bash 3.2.57, which is /bin/bash on macOS; CI runs this suite on the macOS shards. A host whose bash is newer has no 3.2 to
+# test, says so and stops. A macOS host with no 3.2 is a failure, never a skip.
+case $(bash32_version 2>/dev/null) in
+  3.2.*) ;;
+  *) if [ "$(uname -s)" = Darwin ]; then echo "FAILED: /bin/bash on macOS is not bash 3.2.x"; exit 1; fi
+     echo "SKIPPED: B14 needs bash 3.2 (macOS /bin/bash; or point VELO_TEST_BASH32 at one); the macOS CI shards run it"; exit 0 ;;
+esac
 
 t_premise() {  # B14's premise: scripts run under bash 3.2.x. On anything newer the rest of this suite proves nothing
   . "$R/tests/bash32-sweep.sh"
