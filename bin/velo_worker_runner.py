@@ -135,7 +135,7 @@ def worker_env(bash_timeout_ms: int) -> dict[str, str]:
 
     ~/.agents/bin is on PATH here, GUARANTEED — never left to the operator's rc.
 
-    velo-impl.md instructs every worker to run `zg query "..."` as its discovery
+    velo-impl.md instructs every worker to run `zg "..."` as its discovery
     step. The SDK merges this dict over os.environ (tools/bash.py:75), so without
     an explicit PATH the worker inherits whatever shell launched velo-dispatch.
     install.sh only WARNS that ~/.agents/bin should be added to a shell rc, so on

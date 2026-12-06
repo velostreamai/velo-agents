@@ -108,6 +108,18 @@ else
   grep -qiE "cargo (check|nextest)|(\.agents/)?tests/run\.sh" "$BRIEF" \
     || MISSING+=("no validation commands (spec §7) — a brief that changes code names 'cargo check|nextest' (or .agents/tests/run.sh for an .agents/-only change); a stage that changes NO code says so in a heading ('## THIS TASK WRITES NO CODE', 'ANALYSIS ONLY') and then needs a '## Validation' section instead")
 fi
+# spec §15: a brief that changes code SPECIFIES its discovery and edit tooling: a `## Discovery` heading
+# (outside any fence) that names `zg` and `ast-grep`. Read from the fence-masked text like every heading, but
+# the commands themselves are written in fences, so the names are looked up in the raw file. An analysis-only
+# brief is exempt, as it is from the validation commands (the same heading test as above).
+if ! grep -qiE '^#+[[:space:]].*(analysis[ -]only|no[ -]code([^[:alpha:]]|$)|read-only[ -]analysis)' <<<"$BRIEF_PROSE"; then
+  grep -qiE '^#+[[:space:]]+([0-9]+[.)]?[[:space:]]+)?discovery' <<<"$BRIEF_PROSE" \
+    || MISSING+=("no '## Discovery' section (spec §15) — name the zg questions that locate the code and the ast-grep patterns (with dry-run counts) for each structural edit, or say 'no structural edit: Edit is fine'")
+  grep -qE '(^|[^[:alnum:]_])zg([^[:alnum:]_]|$)' "$BRIEF" \
+    || MISSING+=("brief never names zg (spec §15) — give the plain-English zg questions the worker should ask, in the current syntax: zg \"<question>\"")
+  grep -qiE 'ast-grep|no structural edit' "$BRIEF" \
+    || MISSING+=("brief never names ast-grep (spec §15) — give the pattern and expected match count for each structural edit, or say 'no structural edit'")
+fi
 grep -qiE "do not commit|may commit|commit and push|do not push|do not open a pr|authorized to (commit|push)" "$BRIEF" \
   || MISSING+=("no explicit commit/push authorization (spec §8) — the brief is the only thing telling a worker what it may do")
 if grep -qiE "\.sql|SELECT .* FROM" "$BRIEF"; then

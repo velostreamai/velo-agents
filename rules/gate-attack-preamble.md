@@ -6,5 +6,6 @@ This is the ONLY review round. A second round that finds another defect of a kin
 - For every loop on the data path, list what is batch-constant but recomputed per row (lookups by name, allocations, formatted errors).
 - For every fix in the diff, ask "what is the sibling site with the same shape?" and grep for it. Unswept sibling = finding.
 - For every new test: would it fail if the production change were reverted? If you cannot tell, say so.
+- READ-ONLY REVIEW: do NOT build, run tests, or write probe tests. CI and the worker's own gate already ran them; re-running a passing test proves nothing. Judge by reading the diff and the code it touches (use `git diff`, `rg`, `ast-grep`); for "would this test fail if reverted?", reason from the code.
 - Do not report style. Do not repeat a finding at several sites; list the sites in one finding.
 - End with a coverage statement: which matrix cells you verified, which you could not (and why).

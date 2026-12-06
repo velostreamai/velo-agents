@@ -63,7 +63,8 @@ printf '%s\n' 'WORKTREE: /w' 'Do NOT cd into it.' 'STOP and report if blocked.' 
   'Commit after each step.' 'cargo check --no-default-features' '## PRE-GATE SWEEP' > "$NOAUTH"
 COMPLETE="$TMPD/complete.md"
 printf '%s\n' 'WORKTREE: /w' 'Do NOT cd into it.' 'STOP and report if blocked.' \
-  'Commit after each step.' 'You may commit. Do NOT push.' 'cargo check --no-default-features' '## PRE-GATE SWEEP' > "$COMPLETE"
+  'Commit after each step.' 'You may commit. Do NOT push.' 'cargo check --no-default-features' '## PRE-GATE SWEEP' \
+  '## Discovery' 'zg "where the symbol is defined"' 'no structural edit' > "$COMPLETE"
 if [[ -f "$LIB" ]]; then
   . "$LIB"
   OUT=$(velo_brief_lint "$NOAUTH" 2>&1); RC=$?
@@ -160,7 +161,7 @@ NOAUTH_D="$TMPD/dispatch-noauth.md"
 printf '%s\n' "BRANCH: fix/$DISP_ISS-auto" "WORKTREE: $WTP" 'Do NOT cd into it.' \
   'STOP and report if blocked.' 'Commit after each step.' 'cargo check --no-default-features' > "$NOAUTH_D"
 COMPLETE_D="$TMPD/dispatch-complete.md"
-{ cat "$NOAUTH_D"; echo 'You may commit. Do NOT push.'; } > "$COMPLETE_D"
+{ cat "$NOAUTH_D"; echo 'You may commit. Do NOT push.'; printf '%s\n' '## Discovery' 'zg "where the symbol is defined"' 'no structural edit'; } > "$COMPLETE_D"
 SKILL="$TMPD/check-code.md"; echo "# fixture skill" > "$SKILL"
 DISP_STATE='{"state":"OPEN","title":"[#9100002] fixture","labels":[{"name":"worker:local"}],"assignees":[],"updatedAt":"2026-10-11T06:00:00Z"}'
 dispatch() {  # <brief> -> OUT, RC

@@ -65,6 +65,7 @@
 1 test_leaked_tool_calls.py
 1 test_llama_server_run.sh
 1 test_llm_bench.sh
+3 test_machine_tools.sh
 1 test_local_backend.sh
 1 test_merge_gates.sh
 1 test_no_progress_nudge.py
