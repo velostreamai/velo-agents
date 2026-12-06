@@ -22,6 +22,7 @@
 32 test_merge_aggregate.sh
 31 test_brief_sweep.sh
 23 test_zg_hidden.sh
+1 test_session_id_env.sh
 17 test_gate_finish.sh
 17 test_velo_task_bash32.sh
 16 test_gate_comments.sh

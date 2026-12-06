@@ -21,7 +21,9 @@ ok()  { printf '\033[32m  ok\033[0m %s\n' "$1"; }
 . "$HERE/velo-local.conf" || die "velo-local.conf missing next to velo-local"
 LMS="$VELO_LMS"
 
-up() { curl -sf -m 5 "$1/models" >/dev/null 2>&1; }
+# llama-server may demand a key (velo-llama-server, phone access); the runner's own key is accepted.
+AUTH=(-H "Authorization: Bearer lm-studio")
+up() { curl -sf -m 5 "${AUTH[@]}" "$1/models" >/dev/null 2>&1; }
 
 serving() {  # $1 = base url -> the model ids actually LOADED, comma separated
   # LM Studio's /v1/models lists every DOWNLOADED model (it loads on demand), so
@@ -30,7 +32,7 @@ serving() {  # $1 = base url -> the model ids actually LOADED, comma separated
   if [[ "$1" == "$VELO_LMSTUDIO_BASE_URL" && -x "$LMS" ]]; then
     "$LMS" ps --json 2>/dev/null | python3 -c 'import json,sys; print(",".join(m["identifier"] for m in json.load(sys.stdin)) or "nothing loaded")'
   else
-    curl -sf -m 5 "$1/models" 2>/dev/null \
+    curl -sf -m 5 "${AUTH[@]}" "$1/models" 2>/dev/null \
       | python3 -c 'import json,sys; print(",".join(m["id"] for m in json.load(sys.stdin)["data"]))' 2>/dev/null
   fi
 }
