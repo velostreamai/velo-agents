@@ -91,7 +91,7 @@ check("zg_query is named as the starting move", "Start with zg_query" in full)
 # The policy spells these as command lines; the worker meets them below.
 check("the policy's shell spelling is translated", "COMMAND LINE" in full)
 check("ast-grep run maps to the tool", re.search(r"ast-grep run .*-> *ast_grep", full) is not None)
-check("zg query maps to the tool", re.search(r"zg query .*-> *zg_query", full) is not None)
+check("zg \"...\" maps to the tool", re.search(r"zg \"\.\.\.\" .*-> *zg_query", full) is not None)
 check("cat/sed map to read_file", re.search(r"cat / sed .*-> *read_file", full) is not None)
 check("the bash-stays-in-bash failure is named", "stays in bash" in full)
 

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""velo-site-digest <worktree> <sidecar.json> — pre-read the code the brief names.
+
+Workers spent ~70 of their first tool calls locating and slicing the sites a
+sidecar already names. This resolves each `anchors[]` entry (file + symbol) with
+ast-grep and each `blast_radius.files[]` entry into a signature map, so the
+worker starts with the bodies and the map instead of sed/grep slices.
+
+Read-only; prints markdown on stdout. A failure of any one lookup is printed IN
+the digest ("not resolved"), never dropped: a missing site must not look like
+an absent one. Exit 0 always; the dispatcher treats an empty digest as "none".
+"""
+import json
+import re
+import subprocess
+import sys
+
+MAX_BODY_LINES = 90      # per resolved anchor
+MAX_SIGS_PER_FILE = 60   # signature map per blast-radius file
+MAX_FILES = 12
+
+
+def ast_grep(wt, rule, path):
+    proc = subprocess.run(
+        ["ast-grep", "scan", "--inline-rules", rule, "--json=compact", path],
+        cwd=wt, capture_output=True, text=True, timeout=60,
+    )
+    if proc.returncode not in (0, 1):
+        raise RuntimeError(proc.stderr.strip()[:200] or f"ast-grep exit {proc.returncode}")
+    return json.loads(proc.stdout or "[]")
+
+
+def fn_rule(name):
+    return (
+        "id: d\nlanguage: rust\nrule:\n  kind: function_item\n"
+        f"  has:\n    field: name\n    regex: '^{re.escape(name)}$'\n"
+    )
+
+
+SIG_RULE = "id: s\nlanguage: rust\nrule:\n  kind: function_item\n"
+TYPE_RULE = (
+    "id: t\nlanguage: rust\nrule:\n  any:\n    - kind: struct_item\n    - kind: enum_item\n"
+    "    - kind: trait_item\n    - kind: impl_item\n"
+)
+
+
+def first_line(text):
+    return text.splitlines()[0].strip() if text else ""
+
+
+def main():
+    wt, spec = sys.argv[1], sys.argv[2]
+    d = json.load(open(spec)) or {}
+    out = []
+
+    bodies = []
+    for a in d.get("anchors") or []:
+        f, sym = a.get("file"), a.get("symbol") or ""
+        m = re.search(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)", sym)
+        if not f or not m:
+            continue
+        try:
+            hits = ast_grep(wt, fn_rule(m.group(1)), f)
+        except Exception as e:  # noqa: BLE001 — reported in the digest
+            bodies.append(f"### `{f}` `{sym}`\nnot resolved: {e}\n")
+            continue
+        if not hits:
+            bodies.append(f"### `{f}` `{sym}`\nnot resolved: no `fn {m.group(1)}` found.\n")
+            continue
+        for h in hits:
+            start = h["range"]["start"]["line"] + 1
+            lines = h["text"].splitlines()
+            cut = len(lines) > MAX_BODY_LINES
+            body = "\n".join(lines[:MAX_BODY_LINES]) + ("\n// ... truncated; read the file for the rest" if cut else "")
+            bodies.append(f"### `{f}:{start}` `{first_line(h['text'])}`\n```rust\n{body}\n```\n")
+    if bodies:
+        out += ["#### Anchor bodies (resolved by ast-grep at dispatch; a snapshot, not live)", ""] + bodies
+
+    sigs = []
+    for f in (d.get("blast_radius") or {}).get("files", [])[:MAX_FILES]:
+        if not f.endswith(".rs"):
+            continue
+        try:
+            fns = ast_grep(wt, SIG_RULE, f)
+            tys = ast_grep(wt, TYPE_RULE, f)
+        except Exception:  # noqa: BLE001 — a new file (not yet created) is expected here
+            continue
+        items = [(h["range"]["start"]["line"] + 1, first_line(h["text"])) for h in fns + tys]
+        if not items:
+            continue
+        items.sort()
+        shown = items[:MAX_SIGS_PER_FILE]
+        more = f"\n  ... +{len(items) - len(shown)} more" if len(items) > len(shown) else ""
+        sigs.append(f"- `{f}`\n" + "\n".join(f"  - L{n}: `{s[:110]}`" for n, s in shown) + more)
+    if sigs:
+        out += ["#### Signature map of the blast-radius files (line: declaration)", ""] + sigs + [""]
+
+    if out:
+        print("## SITE DIGEST — pre-read for you, generated from the sidecar anchors\n")
+        print("Use these instead of sed/awk slices. For anything not shown, use `zg` (plain-English"
+              " discovery) and `ast-grep` (structure) — not line-range reads.\n")
+        print("\n".join(out).rstrip())
+
+
+if __name__ == "__main__":
+    main()

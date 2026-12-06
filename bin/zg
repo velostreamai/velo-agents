@@ -8,7 +8,7 @@
 # a tool registration.
 #
 # `~/.agents/bin` is on PATH (install.sh), so this file IS the `zg` command the
-# policy tells workers to run. Without it, velo-impl.md's `zg query "..."`
+# policy tells workers to run. Without it, velo-impl.md's `zg "..."`
 # guidance is a command-not-found.
 #
 # Prefers a globally-installed binary; falls back to npx so a machine without the
@@ -19,13 +19,13 @@ set -uo pipefail
 # `.agents/`, `.github/` or `.config/` — and says "No matches" rather than
 # erroring (#2128 B).
 #
-#   $ zg query --rg -F "history_verdict" ~/RustroverProjects/velostream-2120
+#   $ zg --rg -F "history_verdict" ~/RustroverProjects/velostream-2120
 #   No matches.
 #   $ grep -c history_verdict ~/…/velostream-2120/.agents/bin/velo-dispatch
 #   2
 #
 # ripgrep skips hidden paths by default and zvec-grep's managed invocation does
-# not add the flag. velo-impl.md and velo-dispatch both name `zg query --rg` as
+# not add the flag. velo-impl.md and velo-dispatch both name `zg --rg` as
 # THE fallback when no index exists, so on any tooling change that fallback
 # silently returns nothing on files that plainly contain the term. A worker
 # cannot tell that from a real empty result.
@@ -46,24 +46,24 @@ set -uo pipefail
 # FLAGS ARE PARSED, NOT SCANNED (#2129 review, P2). A naive `for a in "$@"` that
 # matched any argument equal to `--rg` treated option VALUES as flags:
 #
-#   zg query --fts --rg        # the FTS query is literally the string "--rg";
+#   zg --fts --rg        # the FTS query is literally the string "--rg";
 #                              # injected --hidden, which the indexed route rejects
-#   zg query --rg -F -- --rg   # a post-`--` literal got a stray --hidden as a path
-#   zg query --rg -F -- --hidden   # a --hidden PATTERN suppressed the injection
+#   zg --rg -F -- --rg   # a post-`--` literal got a stray --hidden as a path
+#   zg --rg -F -- --hidden   # a --hidden PATTERN suppressed the injection
 #
 # Attempt 2 parsed properly but against a HARDCODED list of value-taking options,
 # and the list was incomplete: `-g`, `-t`, `-T`, `--glob`, `--iglob`, `--type`,
-# `--type-not` were missing, so `zg query -g --rg` injected again. Completing the
+# `--type-not` were missing, so `zg -g --rg` injected again. Completing the
 # list only defers it — the list has to be re-verified every time zvec-grep gains
 # an option, and nothing here would notice when it drifts.
 #
 # So: no list, no scan. POSITIONAL. Inject only for the documented shape that
-# `zg query --help` gives and that our own policy prescribes:
+# `zg --help` gives and that our own policy prescribes:
 #
-#   zg query --rg [rg-options] <pattern> [path...]
+#   zg --rg [rg-options] <pattern> [path...]
 #
-# `--rg` selects the route, so it is the first token after the subcommand. If
-# argv is not exactly `query --rg …`, leave it completely alone.
+# `--rg` selects the route, so it is the first token. If
+# argv does not start with `--rg`, leave it completely alone.
 #
 # That failure direction is the correct one: a missed injection means the old
 # blind search, which is what we had. A WRONG injection breaks a query that was
@@ -71,11 +71,14 @@ set -uo pipefail
 # attempts turned valid commands into errors. Refusing to guess is worth more
 # than covering every phrasing.
 zg_rewrite_args() {   # sets ARGS from "$@"
+  # zvec-grep 0.3.1 has no subcommands: search is bare (`zg "text"`, `zg --fts X`,
+  # `zg --rg ...`) and the index is built with `zg --index`. `zg query ...` is
+  # NOT translated: it is literal search text, as the real CLI treats it.
   ARGS=("$@")
-  [[ "${1:-}" == "query" && "${2:-}" == "--rg" ]] || return 0
-  [[ "${3:-}" == "--hidden" ]] && return 0
-  shift 2
-  ARGS=(query --rg --hidden ${1+"$@"})
+  [[ "${ARGS[0]:-}" == "--rg" ]] || return 0
+  [[ "${ARGS[1]:-}" == "--hidden" ]] && return 0
+  local rest=("${ARGS[@]:1}")
+  ARGS=(--rg --hidden ${rest[@]+"${rest[@]}"})
 }
 
 # `--root <dir>` — which workspace to search, without a `cd`.
@@ -83,7 +86,7 @@ zg_rewrite_args() {   # sets ARGS from "$@"
 # zvec-grep resolves the workspace index from the CURRENT DIRECTORY and has no
 # root option. velo-impl.md forbids workers from `cd`-ing into their worktree (it
 # triggers a hook-trust prompt that stalls autonomous runs), so from a worker's
-# cwd — the main checkout — `zg query "..."` searched the MAIN checkout's index,
+# cwd — the main checkout — `zg "..."` searched the MAIN checkout's index,
 # not the worktree being changed, and returned stale or wrong sites with no error.
 # A #2193 worker noticed and fell back to `--rg`, which is the blind search zg
 # exists to replace.
@@ -137,7 +140,7 @@ command -v npx >/dev/null 2>&1 || {
 #
 # `exec npx ...` unbounded was measured hanging for the full length of an
 # external `timeout 20` with no output at all, when npm resolution was
-# unavailable. A worker is told by velo-impl.md to run `zg query "..."`; an
+# unavailable. A worker is told by velo-impl.md to run `zg "..."`; an
 # unbounded silent hang spends its turns and, worse, an empty result is
 # indistinguishable from "no matches" — the precise ambiguity the synchronous
 # index build in velo-dispatch exists to avoid. Failing loudly and fast is the

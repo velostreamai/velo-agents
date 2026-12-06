@@ -2,7 +2,7 @@
 # macos.sh - what a GitHub-hosted macOS runner lacks that tests/run.sh expects. (bash 3.2 and zsh are the system's; jq, gh, git, node
 # and python the image has.)
 #
-#   timeout  GNU timeout. hooks/session-start-inflight.sh bounds `gh pr list` with it and bin/velo-dispatch bounds `zg index` with it; macOS does
+#   timeout  GNU timeout. hooks/session-start-inflight.sh bounds `gh pr list` with it and bin/velo-dispatch bounds `zg --index` with it; macOS does
 #            not ship one (a developer's Mac gets it from Homebrew coreutils). Without it the SessionStart hook prints nothing and
 #            the dispatch builds no index, and tests/test_repo_env.sh and tests/test_repo_env_workers.sh, which pin both, fail.
 #            Homebrew's coreutils installs it as `gtimeout`; it is linked as `timeout`, the name the scripts call.

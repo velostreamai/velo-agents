@@ -1,6 +1,6 @@
 """`zg` as a first-class tool, because prose is not a capability.
 
-`velo-impl.md` documents `zg query` SIX times, including the exact query for one
+`velo-impl.md` documents `zg` SIX times, including the exact query for one
 benchmark scenario verbatim. Across 24 measured runs our worker used it **zero
 times**. An `openai-agents` arm given the same index, on the same repo, with
 `zg_query` declared as an ordinary tool with a schema, reached for it **first on
@@ -99,7 +99,7 @@ class ZgQueryTool(BaseTool):
 
         try:
             proc = subprocess.run(
-                [zg, "query", question],
+                [zg, "--hybrid", question],
                 cwd=context.cwd,
                 capture_output=True,
                 text=True,
@@ -109,7 +109,7 @@ class ZgQueryTool(BaseTool):
             return ToolResult(
                 tool_use_id="",
                 content=(
-                    f"Error: zg query timed out after {TIMEOUT_SECONDS}s. "
+                    f"Error: zg search timed out after {TIMEOUT_SECONDS}s. "
                     "Use Grep for this one."
                 ),
                 is_error=True,
@@ -127,20 +127,20 @@ class ZgQueryTool(BaseTool):
             # expected on a worktree cut without an index, it is recoverable, and
             # a worker that reads it as "no such code" makes a false claim about
             # the repository.
-            if "WORKSPACE_INDEX_NOT_FOUND" in err or "No zvec-grep index" in err:
+            if "ZG.ENGINE.NOT_FOUND" in err or "No index found" in err:
                 return ToolResult(
                     tool_use_id="",
                     content=(
                         "No discovery index exists for this workspace, so semantic "
                         "search is unavailable for this run. This is NOT a statement "
                         "about whether the code exists. Use Grep and Glob instead. "
-                        "Do not run `zg index` — building one is the dispatcher's job."
+                        "Do not run `zg --index` — building one is the dispatcher's job."
                     ),
                     is_error=True,
                 )
             return ToolResult(
                 tool_use_id="",
-                content=f"zg query failed (exit {proc.returncode}): {err or 'no detail'}",
+                content=f"zg search failed (exit {proc.returncode}): {err or 'no detail'}",
                 is_error=True,
             )
 

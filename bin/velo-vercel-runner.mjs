@@ -93,11 +93,11 @@ const tools = {
       "SYMBOL NAME AND SCOPE. Use this FIRST when you do not yet know the symbol name.",
     inputSchema: z.object({ question: z.string() }),
     execute: async ({ question }) => {
-      const { rc, out, err } = run(ZG, ["query", question], 90000);
+      const { rc, out, err } = run(ZG, ["--hybrid", question], 90000);
       if (rc !== 0) {
-        if (/WORKSPACE_INDEX_NOT_FOUND|No zvec-grep index/.test(err))
-          return "No discovery index exists for this workspace. Use grep and glob_files instead. Do not run `zg index` — that is the dispatcher's job.";
-        return `zg query failed (exit ${rc}): ${err.trim() || "no detail"}`;
+        if (/ZG\.ENGINE\.NOT_FOUND|No index found/.test(err))
+          return "No discovery index exists for this workspace. Use grep and glob_files instead. Do not run `zg --index` — that is the dispatcher's job.";
+        return `zg search failed (exit ${rc}): ${err.trim() || "no detail"}`;
       }
       return out.trim() ? cap(out.trim()) : "No hits. The index IS present and the query ran — try different wording.";
     },
@@ -205,7 +205,7 @@ const contract =
   `symbol name. The index is already built for this worktree.\n\n` +
   `The policy below is written for a shell-only worker, so it spells these out as\n` +
   `COMMAND LINES. When you read those commands, they mean the tool:\n` +
-  `    zg query "..."                -> zg_query\n` +
+  `    zg "..."                -> zg_query\n` +
   `    ast-grep run --pattern '...'  -> ast_grep\n` +
   `    cat / sed -n '1,80p'          -> read_file\n\n` +
   `MANDATORY: before any rename, signature change, match-arm change or trait change\n` +

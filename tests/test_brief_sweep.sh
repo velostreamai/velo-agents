@@ -70,7 +70,7 @@ sc_rule_files() {
 # ═════════════════════════════════════════════════════════════════════════════
 # A brief that satisfies every lint rule except the sweep: worktree, no-cd, STOP, incremental
 # commits, validation commands, commit authorization.
-BODY=$'WORKTREE: /w\nDo NOT cd into it.\nSTOP and report if blocked.\nCommit after each step.\ncargo check --no-default-features\nYou may commit. Do NOT push.\n'
+BODY=$'WORKTREE: /w\nDo NOT cd into it.\nSTOP and report if blocked.\nCommit after each step.\ncargo check --no-default-features\nYou may commit. Do NOT push.\n## Discovery\nzg \"where the symbol is defined\"\nno structural edit\n'
 lint() {   # <brief text> -> LOUT, LRC
   printf '%s' "$1" > "$TMPD/lint.md"
   LOUT=$(bash -c '. "$1"; velo_brief_lint "$2"' _ "$LIB_UNDER_TEST" "$TMPD/lint.md" 2>&1); LRC=$?
@@ -193,13 +193,15 @@ layout() {   # <dir> [<sweep file to install as rules/worker-pre-gate-sweep.md> 
   cp "$DISPATCH_UNDER_TEST" "$dir/bin/velo-dispatch"
   cp "$LIB_UNDER_TEST" "$dir/bin/velo-brief-lint.sh"
   cp "$BIN/velo-local.conf" "$dir/bin/velo-local.conf"
+  cp "$BIN/velo-repo-lib.sh" "$dir/bin/velo-repo-lib.sh"   # velo-dispatch sources it from its own bin dir
   if [[ "$rules" != none ]]; then mkdir -p "$dir/rules"; cp "$rules" "$dir/rules/worker-pre-gate-sweep.md"; fi
 }
 # A brief that satisfies every rule of the lint but the sweep, and names the worktree and branch
 # the dispatch will cut.
 mk_brief() {   # <file>
   printf '%s\n' "BRANCH: fix/$ISS-auto" "WORKTREE: $WTP" 'Do NOT cd into it.' 'STOP and report if blocked.' \
-    'Commit after each step.' 'cargo check --no-default-features' 'You may commit. Do NOT push.' > "$1"
+    'Commit after each step.' 'cargo check --no-default-features' 'You may commit. Do NOT push.' \
+    '## Discovery' 'zg "where the symbol is defined"' 'no structural edit' > "$1"
 }
 dispatch_dry() {   # <layout> <brief> -> DOUT, DRC; the issue's dispatch state dir starts empty
   rm -rf "$DSTATE/dispatch/$ISS"
@@ -337,6 +339,7 @@ sc_spec_review_attests_the_file_as_written() {
   rm -rf "$FH" "$L"; mkdir -p "$FH/RustroverProjects/velostream/.agents/tasks" "$L/bin"
   printf '{\n  "issue": %s,\n  "worker": "local"\n}\n' "$AISS" > "$S"; cp "$S" "$TMPD/attest.spec.pristine"
   cp "$BIN/velo-spec-review" "$L/bin/velo-spec-review"; cp "$LIB_UNDER_TEST" "$L/bin/velo-brief-lint.sh"
+  cp "$BIN/velo-repo-lib.sh" "$L/bin/velo-repo-lib.sh"   # sourced from the script's own bin dir
   mk_brief "$B"; { cat "$B"; printf '\n%s\n' "$(cat "$SWEEP_REAL")"; } > "$W"
   : > "$TMPD/agh.log"
   attest_of() {   # <brief> -> AOUT, ARC

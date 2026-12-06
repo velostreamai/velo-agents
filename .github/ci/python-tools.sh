@@ -14,7 +14,7 @@ set -euo pipefail
 DIR="${1:?usage: python-tools.sh <dir>}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UV_VERSION=0.12.6
-AST_GREP_VERSION=0.45.1
+AST_GREP_VERSION=0.51.3
 SDK_COMMIT=530492642d54b2429a057c7cc8f2c120f5b4833c
 
 PY=$(command -v python3)

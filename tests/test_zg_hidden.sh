@@ -8,7 +8,7 @@
 #          invocation did not pass --hidden, so the DOCUMENTED no-index fallback
 #          returned "No matches" on files that plainly contain the term.
 #
-#   index  `zg index` without --hidden skipped them too — and the index did not
+#   index  `zg --index` without --hidden skipped them too — and the index did not
 #          merely miss them, it answered anyway. `PROD-WIRING-BEFORE` exists in
 #          exactly one file in the repo (.agents/rules/velo-impl.md) and zero
 #          files under docs/; the query returned FOUR ranked docs/ hits, none
@@ -47,16 +47,18 @@ mkdir -p "$TMPD/.dotdir" "$TMPD/plain"
 printf 'needle_in_a_dotdir\n' > "$TMPD/.dotdir/f.txt"
 printf 'unrelated\n'          > "$TMPD/plain/g.txt"
 
-OUT=$("$BIN/zg" query --rg -F "needle_in_a_dotdir" "$TMPD" 2>&1)
+OUT=$("$BIN/zg" --rg -F "needle_in_a_dotdir" "$TMPD" 2>&1)
 if grep -q 'needle_in_a_dotdir' <<<"$OUT"; then
   ok "--rg finds a match inside a dot-directory"
 else
   fail "--rg missed a dot-directory match (this is the #2128 B regression): $(head -1 <<<"$OUT")"
 fi
 
-# The flag reaches ripgrep, and the .git / .zvec-grep excludes still apply —
-# --hidden must not turn the object store into search results.
-DBG=$("$BIN/zg" query --rg --debug -F "needle_in_a_dotdir" "$TMPD" 2>&1 | grep -o 'rg_command=.*' | head -1)
+# The flag reaches the managed grep, and the .git / .zvec-grep excludes still apply —
+# --hidden must not turn the object store into search results. zg 0.3.1 reports its
+# search as a `Diagnostics:` JSON line (backend, args, ignored_directories), not the
+# old `rg_command=` line.
+DBG=$("$BIN/zg" --rg --debug -F "needle_in_a_dotdir" "$TMPD" 2>&1 | grep -o 'Diagnostics: .*' | head -1)
 if grep -q -- '--hidden' <<<"$DBG"; then
   ok "the shim passes --hidden to the managed ripgrep"
 else
@@ -71,7 +73,7 @@ for EXC in '.git' '.zvec-grep'; do
 done
 
 # Injected exactly once when the caller already asked.
-DBG2=$("$BIN/zg" query --rg --hidden --debug -F "needle_in_a_dotdir" "$TMPD" 2>&1 | grep -o 'rg_command=.*' | head -1)
+DBG2=$("$BIN/zg" --rg --hidden --debug -F "needle_in_a_dotdir" "$TMPD" 2>&1 | grep -o 'Diagnostics: .*' | head -1)
 if [[ "$(grep -o -- '--hidden' <<<"$DBG2" | wc -l | tr -d ' ')" == "1" ]]; then
   ok "--hidden is not duplicated when the caller supplies it"
 else
@@ -81,7 +83,7 @@ fi
 # ── the indexed route must NOT receive the flag ────────────────────────────
 # It is an rg-option. Injecting it into the indexed route would be an unknown
 # flag, turning a working query into an error.
-IDX=$("$BIN/zg" query --limit 1 --fts "anything" 2>&1)
+IDX=$("$BIN/zg" --limit 1 --fts "anything" 2>&1)
 if grep -qiE 'unknown|unrecognized|unexpected' <<<"$IDX"; then
   fail "indexed route rejected its arguments — --hidden leaked into it: $(head -1 <<<"$IDX")"
 else
@@ -119,9 +121,9 @@ case_is() {  # <desc> <expected> <args...>
 }
 
 # The documented shape, which is the only one that gets rewritten.
-case_is "--rg gets --hidden"                     "query --rg --hidden -F n /tmp" query --rg -F n /tmp
-case_is "caller's own --hidden is not doubled"   "query --rg --hidden -F x"      query --rg --hidden -F x
-case_is "post-'--' literal is left alone"        "query --rg --hidden -F -- --rg" query --rg -F -- --rg
+case_is "--rg gets --hidden"                     "--rg --hidden -F n /tmp" --rg -F n /tmp
+case_is "caller's own --hidden is not doubled"   "--rg --hidden -F x" --rg --hidden -F x
+case_is "post-'--' literal is left alone"        "--rg --hidden -F -- --rg" --rg -F -- --rg
 
 # Everything else is left EXACTLY as given. These are the cases two earlier
 # attempts got wrong, and they all share one shape: `--rg` appearing as an option
@@ -129,21 +131,21 @@ case_is "post-'--' literal is left alone"        "query --rg --hidden -F -- --rg
 # INDEXED route, which rejects it — turning a working query into an error.
 #
 # Round 1 scanned every argument, so --fts/--limit values misfired.
-case_is "an --fts VALUE of '--rg' is untouched"  "query --fts --rg"              query --fts --rg
-case_is "a --limit VALUE of '--rg' is untouched" "query --limit --rg foo"        query --limit --rg foo
+case_is "an --fts VALUE of '--rg' is untouched"  "--fts --rg" --fts --rg
+case_is "a --limit VALUE of '--rg' is untouched" "--limit --rg foo" --limit --rg foo
 # Round 2 parsed, but against a hardcoded list that omitted the file-filter
 # options. This is the case the second review reproduced.
-case_is "a -g VALUE of '--rg' is untouched"      "query -g --rg"                 query -g --rg
-case_is "a -t VALUE of '--rg' is untouched"      "query -t --rg"                 query -t --rg
-case_is "a --glob VALUE of '--rg' is untouched"  "query --glob --rg"             query --glob --rg
-case_is "indexed route untouched"                "query plain english"           query "plain english"
-case_is "a non-query subcommand is untouched"    "index --hidden"                index --hidden
+case_is "a -g VALUE of '--rg' is untouched"      "-g --rg" -g --rg
+case_is "a -t VALUE of '--rg' is untouched"      "-t --rg" -t --rg
+case_is "a --glob VALUE of '--rg' is untouched"  "--glob --rg" --glob --rg
+case_is "indexed route untouched"                "plain english" "plain english"
+case_is "a management command is untouched"      "--index --hidden"              --index --hidden
 case_is "empty argv survives set -u"             ""
 
 # A --hidden that is a GLOB VALUE must not suppress the real injection. The
 # result carries --hidden twice; ripgrep accepts that, verified end to end below.
 case_is "a --hidden glob value does not suppress" \
-        "query --rg --hidden -g --hidden needle" query --rg -g --hidden needle
+        "--rg --hidden -g --hidden needle" --rg -g --hidden needle
 
 # Empty argv must not kill the shim. Bash 3.2 (what macOS ships, and what
 # `#!/bin/bash` selects here) errors on an empty array expansion under `set -u`,
@@ -177,7 +179,7 @@ fi
 
 # ── velo-dispatch indexes hidden paths ─────────────────────────────────────
 # Without this the index skips .agents/ and then answers from docs/ anyway.
-if grep -qE 'zg" index --hidden|zg index --hidden' "$BIN/velo-dispatch"; then
+if grep -qE 'zg" --index --hidden|zg --index --hidden' "$BIN/velo-dispatch"; then
   ok "velo-dispatch builds the index with --hidden"
 else
   fail "velo-dispatch's index build omits --hidden — .agents/ will be invisible"

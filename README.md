@@ -485,7 +485,7 @@ worker produces a confident wrong answer:
 
 | layer | tool | answers | does NOT answer |
 |---|---|---|---|
-| **discovery** | `zg query "..."` | "where is the code that does X", in plain English, when you have no symbol name | anything about types |
+| **discovery** | `zg "..."` | "where is the code that does X", in plain English, when you have no symbol name | anything about types |
 | **text** | `rg` | "where does this literal appear" | ranking, structure |
 | **structural** | `ast-grep` | "every `impl` of X", "every call to `f($$$)`", scoped to a containing `impl` | which TYPE a receiver is |
 | **semantic** | `cargo check` | whether what you just wrote type-checks | anything before you write it |
@@ -494,7 +494,7 @@ The order is deliberate: `zg` when you cannot yet name the thing, `ast-grep` onc
 you can, `cargo check` after you have changed it.
 
 **Why `zg` exists.** `rg "null.?pad" src/` returns 13 unranked files, and
-`ast-grep` needs the symbol you are trying to find. `zg query "where the
+`ast-grep` needs the symbol you are trying to find. `zg "where the
 null-padded column set for an unmatched outer join row is decided"` returns
 `coordinator/mod.rs → merge_left_with_nulls_batch` as its second hit. Nothing
 else in the toolchain covers that phase.
@@ -789,7 +789,7 @@ steps:
   ok worktree cut from origin/master: ~/RustroverProjects/velostream-1898 (fix/1898-auto @ 8daed48e1)
   ok discovery index excluded from git on every worktree (verified via check-ignore)
   .. building discovery index (~35s, skip with VELO_SKIP_INDEX=1)
-  ok discovery index built (325M) — worker can run: zg query "..."
+  ok discovery index built (325M) — worker can run: zg "..."
   ok assigned to bluemonk3y
 ```
 

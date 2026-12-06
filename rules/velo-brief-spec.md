@@ -187,14 +187,41 @@ be in the file: `cat ~/.agents/rules/worker-pre-gate-sweep.md >> <brief>`.
   full disk kills workers with errors that look like code bugs.
 - Check the runner's final line for `changed=` and `leaked_tool_calls=`.
 
-## Discovery tooling — do not re-specify it
+## 15. Discovery and edit tooling — the brief SPECIFIES it (code-changing briefs)
 
-Briefs must NOT hand-hold `zg`, `rg` or `ast-grep` usage. `velo-impl.md` covers
-what each is for and what none of them can do, and it is injected into every
-worker's system prompt. Repeating it in a brief means two sources that drift, and
-the brief loses to the policy when they disagree.
+A worker that is not told which query to run and which pattern to apply falls
+back to `sed -n 'A,Bp'` slices and one-site-at-a-time edits. Measured on #2980
+(DeepSeek, 266 tool calls, killed at the turn cap): about 82 line-range slices,
+61 `grep -n`, 7 whole-file reads, ZERO `zg` and ZERO `ast-grep`. The policy text
+in `velo-impl.md` did not change that, so the brief now carries the specifics.
 
-What a brief SHOULD say is which of the three the task actually needs, when that
-is not obvious — e.g. "this is a classification pass over docs, not a refactor;
-you will not need ast-grep" — and any known trap, such as a symbol whose name
-collides across types.
+A brief that changes code MUST contain a `## Discovery` section (heading outside
+any fence) with BOTH parts:
+
+0. **zg binds to the shell's cwd.** A dispatched worker (velo-dispatch) runs with cwd = its worktree, so bare `zg` is right. A NATIVE agent spawned with the Agent tool does NOT: its cwd is the orchestrator's, and a bare `zg` queries the wrong index (ZG.ENGINE.NOT_FOUND, then it falls back to grep). The brief for a native agent therefore writes every zg line through the wrapper `~/.agents/bin/velo-zg <worktree> "<question>"` (also `--callers <symbol>`, `--callees <symbol>`, `--rg -F "<literal>" src`), and the orchestrator builds the worktree's index with `zg --index --rebuild --graph` BEFORE spawning (`--graph` is what `--callers`/`--callees` need).
+1. **Locate with `zg`.** One line per thing the worker must find, as the exact
+   plain-English question to ask, in the CURRENT zg syntax (`zg "<question>"`,
+   `zg --fts "<term>"`, `zg --rg -F "<literal>" <path>`; `zg query` and
+   `zg index` no longer exist). Example: `zg "where the Iceberg source reader
+   opens a table and reads the checkpoint"`. Name the files it is expected to
+   return, so a wrong answer is visible.
+2. **Edit with `ast-grep`.** For every structural change (rename, signature,
+   field add, match arm, any pattern applied in 2+ sites or files) the pattern
+   to dry-run, its expected match count, and the rewrite. Example:
+   `ast-grep run --pattern 'SourceCheckpoint { $$$F }' --lang rust src/
+   --json | jq length` expects 3, then the `--rewrite`. A brief whose
+   change is single-site says so in one line ("no structural edit: Edit is
+   fine"). Remember ast-grep is type-blind: name any symbol whose spelling
+   collides across types.
+
+The `velo-site-digest` the dispatcher injects (anchor bodies and a signature map)
+is a head start, not a replacement: anything outside it is found with `zg`, never
+with line-range slices. The brief also tells the worker to read a file whole in
+one call and to batch independent searches into one turn.
+
+What a brief still does NOT do: re-explain what `zg` or `ast-grep` are, or what
+they cannot do. `velo-impl.md` owns that. The brief owns the SPECIFIC question and
+the SPECIFIC pattern for this task.
+
+An analysis-only brief (no code) is exempt, as it is from the validation commands:
+it names the `zg` questions its findings will be grounded in.

@@ -35,7 +35,7 @@ done
 
 echo "the pinned binary"
 check "the server binary is the pinned fork under VELO_STATE" \
-  "$SERVER" "$T/llama-fork/llama-$(conf VELO_LLAMA_FORK_TAG)/llama-server"
+  "$SERVER" "$(conf VELO_LLAMA_FORK_DIR)/llama-$(conf VELO_LLAMA_FORK_TAG)/llama-server"
 
 mkdir -p "$(dirname "$SERVER")" "$GDIR"
 cat > "$SERVER" <<'EOF'
@@ -67,17 +67,17 @@ check "ngram-mod is not also passed"  "$(grep -c -- 'ngram-mod' <<<"$OUT")" "0"
 has "thinking cap exported"           "ENV_BUDGET: 4096" "$OUT"
 has "cap message asks for the next ACTION" "emit your next tool call now" "$OUT"
 check "cap message does not ask for a final answer" "$(grep -ciE 'best answer' <<<"$OUT")" "0"
-has "reasoning effort medium exported" "ENV_EFFORT: medium" "$OUT"
+has "reasoning effort low exported" "ENV_EFFORT: low" "$OUT"
 has "prometheus metrics endpoint"     "--metrics" "$OUT"
 
 echo "a reasoning effort the template does not accept is refused"
-# `high` is valid for the server but this template remaps it; `max` it rejects.
-for bad in high max ""; do
+# `medium` was Flash-Next's; the Qwen4 template rejects it, as it does `max`.
+for bad in medium max ""; do
   sed "s|^VELO_LLAMA_REASONING_EFFORT=.*|VELO_LLAMA_REASONING_EFFORT=$bad|" "$BIN/velo-local.conf" \
     | sed 's|^VELO_LMSTUDIO_BASE_URL=.*|VELO_LMSTUDIO_BASE_URL=http://127.0.0.1:9/v1|' > "$T/bin/velo-local.conf"
   OUT=$(run); RC=$?
   check "effort '$bad' exits non-zero" "$([[ $RC -ne 0 ]] && echo nonzero)" "nonzero"
-  has "effort '$bad' names the allowed values" "must be xhigh, medium or low" "$OUT"
+  has "effort '$bad' names the allowed values" "must be xhigh, high, low or off" "$OUT"
   check "effort '$bad' never starts the server" "$(grep -c '^ARGS:' <<<"$OUT")" "0"
 done
 

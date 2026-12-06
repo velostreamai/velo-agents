@@ -236,17 +236,17 @@ def zg_query(question: str) -> str:
         _STATE["zg_unavailable"] = True
         return ("Error: `zg` is not installed or not on PATH. Discovery index "
                 "unavailable — fall back to grep and glob_files for this run.")
-    rc, out, err = _run([zg, "query", question], timeout=90)
+    rc, out, err = _run([zg, "--hybrid", question], timeout=90)
     if rc != 0:
         # Any failure opens grep: the gate must never stand between a worker and search
         # because zg is broken, whichever CLI form or error text this build uses.
         _STATE["zg_unavailable"] = True
-        if "WORKSPACE_INDEX_NOT_FOUND" in err or "No zvec-grep index" in err:
+        if "ZG.ENGINE.NOT_FOUND" in err or "No index found" in err:
             return ("No discovery index exists for this workspace, so semantic search "
                     "is unavailable for this run. This is NOT a statement about whether "
                     "the code exists. Use grep and glob_files instead. Do not run "
-                    "`zg index` — building one is the dispatcher's job.")
-        return f"zg query failed (exit {rc}): {err.strip() or 'no detail'}"
+                    "`zg --index` — building one is the dispatcher's job.")
+        return f"zg search failed (exit {rc}): {err.strip() or 'no detail'}"
     if not out.strip():
         return ("No hits for that question. The index IS present and the query ran — "
                 "try different wording, or narrow with grep.")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The worker must be able to run the tools its policy names.
 
-velo-impl.md tells every worker `zg query "..."` is its discovery step. The SDK
+velo-impl.md tells every worker `zg "..."` is its discovery step. The SDK
 merges the runner's env dict over os.environ (open_agent_sdk/tools/bash.py:75),
 so without an explicit PATH the worker inherits whatever shell launched
 velo-dispatch. install.sh only WARNS that ~/.agents/bin belongs on a shell rc.

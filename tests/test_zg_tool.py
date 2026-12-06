@@ -80,14 +80,14 @@ def main() -> int:
     # This is the crux. Each of these must be an error the agent can act on,
     # never an empty-looking answer it would read as a fact about the code.
     zt.subprocess.run = lambda *a, **k: FakeProc(
-        err="Error: No zvec-grep index found for this workspace\n"
-            "Code: ZVEC_GREP.ENGINE.SERVICE.WORKSPACE_INDEX_NOT_FOUND", rc=1)
+        err="Error: No index found for this workspace\n"
+            "Code: ZG.ENGINE.NOT_FOUND", rc=1)
     r = run({"question": "x"})
     check("missing index is an error", r.is_error)
     check("missing index says it is NOT a claim about the code",
           "NOT a statement about whether the code exists" in r.content, r.content[:90])
     check("missing index names the fallback", "Grep" in r.content)
-    check("missing index forbids self-indexing", "not run `zg index`" in r.content)
+    check("missing index forbids self-indexing", "not run `zg --index`" in r.content)
 
     zt.subprocess.run = lambda *a, **k: FakeProc(err="boom", rc=2)
     r = run({"question": "x"})

@@ -635,7 +635,7 @@ def tool_contract(tools) -> str:
         codex   15 runs      894    179
         SDK     14 runs        0      2
 
-    Codex reads velo-impl.md and runs `ast-grep` and `zg query`, because the
+    Codex reads velo-impl.md and runs `ast-grep` and `zg`, because the
     shell is its only interface. The SDK worker has registered tools that LOOK
     like they cover the same ground — grep, glob_files, read_file, edit_file —
     reaches for those, and never gets to the commands the policy mandates.
@@ -650,7 +650,7 @@ def tool_contract(tools) -> str:
     mandated tooling simply never entered the run.
 
     The reason is measurable: velo-impl.md is ~45KB and teaches every mandated
-    tool as a SHELL COMMAND LINE (`zg query "..."`, `ast-grep run --pattern`).
+    tool as a SHELL COMMAND LINE (`zg "..."`, `ast-grep run --pattern`).
     Appended after it, this block was 3.27% of the system prompt, last. The
     bulk of the prompt demonstrates bash; the correction was a footnote, and
     the worker was consistent with the bulk.
@@ -692,7 +692,7 @@ def tool_contract(tools) -> str:
                        "more files, the policy REQUIRES ast-grep — using edit_file twice "
                        "instead is a brief violation, not a shortcut."),
         ("write_file", "creating a NEW file."),
-        ("zg_query",   "the same thing as `zg query` in bash; either is fine."),
+        ("zg_query",   "the same thing as `zg` in bash; either is fine."),
     ]
     lines = [f"- {n}: {why}" for n, why in limits if n in have]
 
@@ -700,8 +700,8 @@ def tool_contract(tools) -> str:
     # spellings are what the worker will meet below, so translate them here,
     # before it reads them, rather than correcting the impression afterwards.
     shell_to_tool = [
-        ("zg query \"...\"",              "zg_query"),
-        ("zg query --fts \"...\"",        "zg_query"),
+        ("zg \"...\"",              "zg_query"),
+        ("zg --fts \"...\"",        "zg_query"),
         ("ast-grep run --pattern '...'",  "ast_grep"),
         ("grep -n / rg",                  "grep"),
         ("cat / sed -n '1,80p'",          "read_file"),
@@ -803,6 +803,17 @@ async def main() -> int:
         f"\n\n=== TURN BUDGET ===\nYou have {a.max_turns} tool-use turns and the run is "
         f"KILLED at the limit — a run that spends every turn exploring returns nothing.\n"
         f"Deliver your result by turn {max(1, a.max_turns - 4)}, whatever state your work is in.\n"
+        f"WRAP-UP RULE: by turn {int(a.max_turns * 0.70)} stop starting new work. Commit what you have, run the "
+        f"scoped tests ONCE, fix only what they show, then commit and report. A run killed at the limit with "
+        f"uncommitted or unverified work returns nothing; a smaller finished change returns something.\n"
+        f"COMMIT after every logical step, not at the end.\n"
+        f"READ DISCIPLINE (a turn costs more every time: the whole context is replayed on each one):\n"
+        f"- Locate with `zg \"<plain english>\"` (discovery) and `ast-grep` / `rg` (structure, symbols). "
+        f"Do NOT hunt with `sed -n 'A,Bp'` or `awk 'NR>=..'` line-range slices.\n"
+        f"- A SITE DIGEST in the task already holds the bodies of the anchored functions and a signature map "
+        f"of the blast-radius files. Use it; do not re-read what it shows.\n"
+        f"- Read a file WIDE, in one `read_file` call, not as several 20-80 line slices. Batch independent "
+        f"reads and searches into ONE turn (parallel tool calls).\n"
     )
 
     # An OpenRouter key is required for OpenRouter and meaningless for a local

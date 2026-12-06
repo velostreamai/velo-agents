@@ -1,0 +1,30 @@
+#!/bin/bash
+# velo-zg — run zg against a given worktree's index without a persistent cd.
+#
+#   velo-zg <worktree> <zg args...>      e.g.  velo-zg ~/RustroverProjects/velostream-3082b "where slice jobs are deployed"
+#                                              velo-zg <worktree> --callers deploy_job_inner
+#                                              velo-zg <worktree> --rg -F "planned_not_run" src
+#
+# Why: zg binds its index to the shell's CURRENT DIRECTORY and has no workspace flag. A delegated
+# native agent's shell cwd is not its worktree, so a bare `zg "<question>"` hits the wrong index (or
+# ZG.ENGINE.NOT_FOUND) and the agent falls back to grep. This wrapper cds inside its own process only,
+# so the caller's cwd never changes (no hook-trust prompt), and it refuses loudly instead of silently
+# querying another tree's index.
+#
+# It never builds or rebuilds an index (dispatch builds one per worktree; rebuilding is the orchestrator's
+# call). The index is a snapshot of the worktree when it was built: use it to LOCATE existing code, never
+# to verify your own edits.
+set -uo pipefail
+WT="${1:-}"
+[[ -n "$WT" && $# -ge 2 ]] || { echo "usage: velo-zg <worktree> <zg args...>" >&2; exit 2; }
+shift
+WT="${WT/#\~/$HOME}"
+[[ -d "$WT" ]] || { echo "velo-zg: not a directory: $WT" >&2; exit 2; }
+[[ -e "$WT/.git" ]] || { echo "velo-zg: $WT is not a git worktree or checkout (no .git)" >&2; exit 2; }
+WT="$(cd "$WT" && pwd -P)"
+case "$*" in
+  *--index*|*--server*|*--install*|*--uninstall*|*--config*|*--auth*)
+    echo "velo-zg: management commands are the orchestrator's; refused" >&2; exit 2 ;;
+esac
+cd "$WT" || exit 2
+exec zg "$@"
