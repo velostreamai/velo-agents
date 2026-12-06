@@ -45,6 +45,7 @@
 2 test_status.sh
 1 test_agent_log.py
 1 test_ast_grep_tool.py
+1 test_zg_first_gate.py
 1 test_attention.sh
 1 test_billed_invariant.sh
 1 test_brief_ste.sh

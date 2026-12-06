@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -41,6 +42,34 @@ _CWD = pathlib.Path(".")
 def set_cwd(path: str) -> None:
     global _CWD
     _CWD = pathlib.Path(path)
+
+
+# ---- discovery discipline: zg before grep -----------------------------------------------
+# Measured on local runs: zg_query was used in 6 of 10 lookup runs although every brief
+# mandates it. With this gate it was 10 of 10 (7 refusals, each followed by a zg_query)
+# at no change in turns or correctness. The gate cannot deadlock: it opens after one
+# zg_query call (whatever it returned), when zg is missing or failing, and after
+# ZG_FIRST_REFUSALS declined greps. VELO_ZG_FIRST=0 turns it off.
+ZG_FIRST = os.environ.get("VELO_ZG_FIRST", "1") != "0"
+ZG_FIRST_REFUSALS = 2
+_STATE: dict = {}
+
+
+def reset_run_state() -> None:
+    _STATE.clear()
+    _STATE.update(zg_called=False, zg_unavailable=False, grep_refusals=0)
+
+
+reset_run_state()
+
+
+def _event(kind: str, detail: str = "") -> None:
+    """Append one line to $VELO_TOOL_EVENTS when the gate fires, so a run can be audited
+    afterwards (the runner log records only result lengths)."""
+    path = os.environ.get("VELO_TOOL_EVENTS")
+    if path:
+        with open(path, "a") as fh:
+            fh.write(f"{kind}\t{detail[:120]}\n")
 
 
 def _cap(text: str, what: str) -> str:
@@ -74,6 +103,14 @@ def grep(pattern: str, path: str = ".", output_mode: str = "content",
 
     output_mode: "content" (file:line:text) or "files_with_matches" (paths only).
     Use this to find code when you already know a distinctive term."""
+    if (ZG_FIRST and not _STATE["zg_called"] and not _STATE["zg_unavailable"]
+            and _STATE["grep_refusals"] < ZG_FIRST_REFUSALS):
+        _STATE["grep_refusals"] += 1
+        _event("zg_first_refused", pattern)
+        return ("NOT RUN. Call zg_query first: ask in plain English what you are looking for "
+                "(it returns the file, line range and enclosing symbol, which grep cannot). "
+                "grep unlocks as soon as you have made one zg_query call, and is for exact "
+                "terms you already know.")
     rg = shutil.which("rg")
     if rg:
         cmd = [rg]
@@ -194,11 +231,16 @@ def zg_query(question: str) -> str:
     SYMBOL NAME AND SCOPE. Use this FIRST when you do not yet know the symbol
     name; Grep needs a term you can only guess at before you have one."""
     zg = shutil.which("zg") or str(pathlib.Path.home() / ".agents" / "bin" / "zg")
+    _STATE["zg_called"] = True
     if not pathlib.Path(zg).exists():
+        _STATE["zg_unavailable"] = True
         return ("Error: `zg` is not installed or not on PATH. Discovery index "
                 "unavailable — fall back to grep and glob_files for this run.")
     rc, out, err = _run([zg, "query", question], timeout=90)
     if rc != 0:
+        # Any failure opens grep: the gate must never stand between a worker and search
+        # because zg is broken, whichever CLI form or error text this build uses.
+        _STATE["zg_unavailable"] = True
         if "WORKSPACE_INDEX_NOT_FOUND" in err or "No zvec-grep index" in err:
             return ("No discovery index exists for this workspace, so semantic search "
                     "is unavailable for this run. This is NOT a statement about whether "
@@ -252,6 +294,15 @@ def ast_grep(pattern: str, path: str = "src/", rewrite: str = "",
     # wrong pattern. rc>=2 is a real error (bad --lang, unreadable path).
     if rc >= 2 or (rc != 0 and err.strip()):
         return f"ast-grep failed (rc={rc}): {err.strip() or out.strip()}"
+    if rewrite and apply and rc == 0:
+        # `ast-grep -U` writes nothing to stdout on success; "Applied N changes" goes to
+        # stderr. Without this branch a successful apply fell through to the zero-match
+        # message below and told the worker its pattern was wrong right after the edit
+        # landed, so workers re-ran or second-guessed a finished rewrite.
+        m = re.search(r"Applied (\d+) changes?", err)
+        if m and int(m.group(1)) > 0:
+            return (f"APPLIED: {m.group(0)} to disk. Re-run the same pattern WITHOUT rewrite "
+                    "to confirm 0 matches remain, then run cargo check.")
     if rc == 1 or not out.strip():
         # A zero-match pattern is the single most common ast-grep mistake and is
         # silent: with -U it rewrites nothing and reports success. Say so.

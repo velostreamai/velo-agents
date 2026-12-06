@@ -80,6 +80,25 @@ check("a real error still surfaces", "failed" in r and "notalang" in r, r)
 r = m.ast_grep(pattern="$X.len()", rewrite="$X.len()", path=P)
 check("rewrite without apply is a dry run", "DRY RUN" in r, r)
 
+# A successful apply must say so. `ast-grep -U` prints nothing to stdout on success ("Applied N
+# changes" goes to stderr), so the zero-match branch used to answer "the PATTERN is wrong" right
+# after the edit had landed; workers then re-ran or second-guessed a finished rewrite. Done on a
+# temp copy, never on the committed fixture.
+import tempfile
+tmp = pathlib.Path(tempfile.mkdtemp())
+(tmp / "a.rs").write_text("struct S;\nimpl S { pub fn old_name(&mut self) {} }\nfn f(s: &mut S) { s.old_name(); s.old_name(); }\n")
+saved_cwd = m._CWD
+m.set_cwd(str(tmp))
+r = m.ast_grep(pattern="$X.old_name($$$A)", rewrite="$X.new_name($$$A)", path=".", apply=True)
+check("a successful apply reports APPLIED with the count", r.startswith("APPLIED: Applied 2 changes"), r)
+check("a successful apply is not reported as a wrong pattern", "PATTERN is wrong" not in r, r)
+check("the apply really wrote the file", (tmp / "a.rs").read_text().count("new_name") == 2)
+r = m.ast_grep(pattern="$X.old_name($$$A)", rewrite="$X.new_name($$$A)", path=".", apply=True)
+check("applying again, nothing left to match, is a genuine zero-match", r.startswith("0 matches"), r)
+r = m.ast_grep(pattern="$X.nope_zz($$$A)", rewrite="$X.y($$$A)", path=".", apply=True)
+check("apply with a wrong pattern still says the pattern is wrong", r.startswith("0 matches"), r)
+m._CWD = saved_cwd
+
 # Missing binary must name the policy consequence, not just the error: the
 # tempting substitute (grep + edit_file) is the brief violation.
 check("absent binary warns against substituting grep + edit_file",
