@@ -246,7 +246,8 @@ gh_names() {   # <gh log file> <repo>: bad for every gh call in the file that do
 }
 mk_brief() {   # <file> <worktree> [<branch>]
   printf '%s\n' "BRANCH: ${3:-fix/$ISS-auto}" "WORKTREE: $2" 'Do NOT cd into it.' 'STOP and report if blocked.' \
-    'Commit after each step.' 'cargo check --no-default-features' './tests/run.sh' 'You may commit. Do NOT push.' > "$1"
+    'Commit after each step.' 'cargo check --no-default-features' './tests/run.sh' 'You may commit. Do NOT push.' \
+    '## Discovery' 'zg "where the symbol is defined"' 'no structural edit' > "$1"
 }
 
 # ---- the drive: every scenario, in one sandbox, under $XE -----------------------------------------------------------
@@ -312,7 +313,7 @@ state_tree() {   # the files under the state dir, timestamps and pids masked
   (cd "$S" && find . -mindepth 1 | sed 's#^\./##' | sed -E 's/[0-9]{8}T[0-9]{6}Z/<ts>/g; s/-[0-9]+\.md$/-<pid>.md/' | sort)
 }
 norm() {   # stdin with everything that differs between runs and trees made equal
-  sed -E "s#$SB#<SB>#g; s#$R#<R>#g; s/[0-9]{8}T[0-9]{6}Z/<ts>/g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/<iso>/g; s/[0-9a-f]{7,40}/<sha>/g; s/-[0-9]+\.(md|log)/-<pid>.\1/g; s/wall=[0-9]+s/wall=<n>s/g"
+  sed -E "s#$SB#<SB>#g; s#$R#<R>#g; s/[0-9]{8}T[0-9]{6}Z/<ts>/g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/<iso>/g; s/wall=[0-9]+s/wall=<n>s/g; s/[0-9a-f]{7,40}/<sha>/g; s/-[0-9]+\.(md|log)/-<pid>.\1/g"
 }
 default_trace() {   # the default repo's whole drive -> stdout: the gh calls, the state tree, the review brief, every output
   local f

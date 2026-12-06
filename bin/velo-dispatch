@@ -1422,7 +1422,7 @@ if [[ "$INDEX_SAFE" == "1" ]] && [[ $REPO_IS_DEFAULT -eq 1 ]] \
   #
   #   PROD-WIRING-BEFORE appears in exactly ONE file in the repo,
   #   .agents/rules/velo-impl.md, and in zero files under docs/.
-  #   `zg query --fts "PROD-WIRING-BEFORE"` returned FOUR ranked docs/ hits,
+  #   `zg --fts "PROD-WIRING-BEFORE"` returned FOUR ranked docs/ hits,
   #   none of which contain the string.
   #
   # Four plausible answers for a term it cannot see is worse than none, and a
@@ -1431,11 +1431,11 @@ if [[ "$INDEX_SAFE" == "1" ]] && [[ $REPO_IS_DEFAULT -eq 1 ]] \
   #
   # zvec-grep's own `--hidden` still excludes `.git` and `.zvec-grep`, so this
   # does not index the object store or the index itself.
-  if ( cd "$WT" && timeout 300 "$HOME/.agents/bin/zg" index --hidden \
-         --embedding local/potion-code-16m-v2 ) >"$VELO_STATE/dispatch${REPO_SUB}/${ISSUE}/zg-index.log" 2>&1; then
+  if ( cd "$WT" && timeout 300 "$HOME/.agents/bin/zg" --index --hidden \
+         --embedding local/potion-code-16m-v2 )>"$VELO_STATE/dispatch${REPO_SUB}/${ISSUE}/zg-index.log" 2>&1; then
     INDEX_READY=1
     INDEX_STATE="built"
-    ok "discovery index built ($(du -sh "$WT/.zvec-grep" 2>/dev/null | cut -f1)) — worker can run: zg query \"...\""
+    ok "discovery index built ($(du -sh "$WT/.zvec-grep" 2>/dev/null | cut -f1)) — worker can run: zg \"...\""
   else
     INDEX_STATE="failed"
     warn "discovery index FAILED (see $VELO_STATE/dispatch${REPO_SUB}/${ISSUE}/zg-index.log) — worker falls back to rg + ast-grep"
@@ -1469,16 +1469,16 @@ gh issue edit "$ISSUE" --repo "$REPO" --add-assignee "$ASSIGNEE" >/dev/null 2>&1
 LOG="$VELO_STATE/dispatch${REPO_SUB}/${ISSUE}/${LOGTAG}-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 # Tell the worker whether the index EXISTS for this run.
 #
-# Without this the worker learns by failing: it runs `zg query`, gets
-# WORKSPACE_INDEX_NOT_FOUND, and burns a turn. Worse, zg's own error carries an
+# Without this the worker learns by failing: it runs `zg`, gets
+# ZG.ENGINE.NOT_FOUND, and burns a turn. Worse, zg's own error carries an
 # `agent_prompt` telling the agent to "Ask the user whether this workspace should
 # be indexed" — there is no user on a dispatched run, and re-indexing is not the
 # worker's job. Stating the state up front removes both the wasted turn and the
 # contradictory instruction.
 if [[ "${INDEX_READY:-0}" == "1" ]]; then
-  INDEX_NOTE="Discovery index: AVAILABLE for this worktree. \`zg query \"<plain english>\"\` works from your worktree root. It is a snapshot taken before you started — never use it to verify your own edits."
+  INDEX_NOTE="Discovery index: AVAILABLE for this worktree. \`zg \"<plain english>\"\` works from your worktree root. It is a snapshot taken before you started — never use it to verify your own edits."
 else
-  INDEX_NOTE="Discovery index: NOT AVAILABLE for this run. \`zg query\` will fail with WORKSPACE_INDEX_NOT_FOUND. Do NOT run \`zg index\` and do NOT ask anyone whether to build one — there is nobody to ask. Use \`zg query --rg\`, \`rg\` and \`ast-grep\`, which is the documented fallback and is sufficient."
+  INDEX_NOTE="Discovery index: NOT AVAILABLE for this run. \`zg\` will fail with ZG.ENGINE.NOT_FOUND. Do NOT run \`zg --index\` and do NOT ask anyone whether to build one — there is nobody to ask. Use \`zg --rg\`, \`rg\` and \`ast-grep\`, which is the documented fallback and is sufficient."
 fi
 # The sidecar CONTRACT, injected verbatim.
 #
@@ -1535,13 +1535,36 @@ else
 CONTRACT="## SPEC CONTRACT — none: $REPO has no task sidecar for #$ISSUE ($SPEC), so the brief above is the whole task."
 fi
 
+# The turn cap scales with the declared blast radius. A flat 250 killed #2980 (9 files, ~1,400 lines) at 90% done.
+# 1-4 files keep 250; 5-7 get 350; 8+ get 450 (the sidecar lists source files; tests add to the real count). VELO_MAX_TURNS wins. A tripwire in the brief still stops runaway scope.
+if [[ -z "${VELO_MAX_TURNS:-}" && -f "$SPEC" ]]; then
+  NFILES=$(python3 -c 'import json,sys; print(len(((json.load(open(sys.argv[1])) or {}).get("blast_radius") or {}).get("files") or []))' "$SPEC" 2>/dev/null || echo 0)
+  if   [[ "${NFILES:-0}" -ge 8 ]]; then MAX_TURNS=450
+  elif [[ "${NFILES:-0}" -ge 5 ]]; then MAX_TURNS=350
+  fi
+  [[ "$MAX_TURNS" != "250" ]] && ok "turn cap raised to $MAX_TURNS for a blast radius of $NFILES files"
+fi
+[[ -n "${VELO_MAX_TURNS:-}" ]] && MAX_TURNS="$VELO_MAX_TURNS"
+
+# The code the sidecar names, pre-read with ast-grep so the worker does not spend its first ~70 turns on sed/grep
+# slices (velo-site-digest). Capped; a failure is logged and the run goes on without it — never fatal.
+SITE_DIGEST=""
+if [[ -f "$SPEC" ]]; then
+  SITE_DIGEST=$("$HOME/.agents/bin/velo-site-digest" "$WT" "$SPEC" 2>/dev/null | head -n 450) || SITE_DIGEST=""
+  [[ -n "$SITE_DIGEST" ]] && ok "site digest injected ($(printf '%s\n' "$SITE_DIGEST" | wc -l | tr -d ' ') lines)" \
+    || warn "site digest empty (no resolvable anchors)"
+fi
+
 TASK="$(cat "$BRIEF")
 
 ---
 $CONTRACT
 
 ---
-$INDEX_NOTE"
+${SITE_DIGEST:+$SITE_DIGEST
+
+---
+}$INDEX_NOTE"
 # Another repo's worker opens with the paragraph that overrides the Velostream-only directives (velo-repo-lib.sh).
 TASK="${REPO_NOTE}${TASK}"
 STARTED=$(date -u +%FT%TZ)

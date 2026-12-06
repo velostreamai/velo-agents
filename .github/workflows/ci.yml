@@ -38,30 +38,12 @@ jobs:
       - name: System tools (macOS)
         if: runner.os == 'macOS'
         run: bash .github/ci/macos.sh
-      # macOS's /bin/bash is 3.2.57, the shell bar B14 pins; a Linux runner builds the same release (once: the build is cached).
-      - name: bash 3.2 (restore)
-        if: runner.os == 'Linux'
-        id: bash32
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/bash32
-          key: bash32-3.2.57-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/ci/build-bash32.sh') }}
-      - name: bash 3.2 (build)
-        if: runner.os == 'Linux' && steps.bash32.outputs.cache-hit != 'true'
-        run: bash .github/ci/build-bash32.sh "$RUNNER_TEMP/bash32"
-      - name: bash 3.2 (save)
-        if: runner.os == 'Linux' && steps.bash32.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/bash32
-          key: ${{ steps.bash32.outputs.cache-primary-key }}
       - name: Python tools and worker venvs
         run: bash .github/ci/python-tools.sh "$RUNNER_TEMP/ci"
       - name: tests/run.sh --shard ${{ matrix.shard }}/${{ matrix.shards }}
         env:
           VELO_TEST_PYTHON: ${{ runner.temp }}/ci/sdk-venv/bin/python
           VELO_OAI_PY: ${{ runner.temp }}/ci/oai-venv/bin/python
-          VELO_TEST_BASH32: ${{ runner.os == 'Linux' && format('{0}/bash32/bin/bash', runner.temp) || '' }}
         run: |
           export PATH="$RUNNER_TEMP/ci/bin:$PATH"
           bash tests/run.sh --shard "${{ matrix.shard }}/${{ matrix.shards }}"

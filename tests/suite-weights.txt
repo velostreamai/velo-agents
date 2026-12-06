@@ -45,6 +45,7 @@
 2 test_status.sh
 1 test_agent_log.py
 1 test_ast_grep_tool.py
+1 test_zg_first_gate.py
 1 test_attention.sh
 1 test_billed_invariant.sh
 1 test_brief_ste.sh
@@ -64,6 +65,7 @@
 1 test_leaked_tool_calls.py
 1 test_llama_server_run.sh
 1 test_llm_bench.sh
+3 test_machine_tools.sh
 1 test_local_backend.sh
 1 test_merge_gates.sh
 1 test_no_progress_nudge.py

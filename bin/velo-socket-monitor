@@ -1,0 +1,34 @@
+#!/bin/bash
+# velo-socket-monitor — sample TIME_WAIT and uptime so a wedge (#3050) is seen before ports run out.
+#
+# macOS 26 stops reaping TIME_WAIT sockets about 49.7 days after boot (32-bit tcp_now wrap), and only a reboot clears
+# it. This logs one CSV row per interval and writes ~/.agents/state/socket-monitor.WARN when the count or the uptime
+# crosses a threshold. Usage: velo-socket-monitor [interval_seconds]   (default 60; runs until killed)
+set -uo pipefail
+
+INTERVAL="${1:-60}"
+STATE="$HOME/.agents/state"
+CSV="$STATE/socket-monitor.csv"
+WARN="$STATE/socket-monitor.WARN"
+TW_WARN=10000
+UPTIME_WARN_DAYS=40
+
+mkdir -p "$STATE"
+[ -f "$CSV" ] || echo "utc,uptime_days,time_wait,established,last_ack_fin_wait" >"$CSV"
+
+while true; do
+  boot=$(sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+),.*/\1/')
+  now=$(date +%s)
+  days=$(( (now - boot) / 86400 ))
+  snap=$(netstat -an -p tcp)
+  tw=$(printf '%s\n' "$snap" | grep -c TIME_WAIT)
+  est=$(printf '%s\n' "$snap" | grep -c ESTABLISHED)
+  stuck=$(printf '%s\n' "$snap" | grep -cE 'LAST_ACK|FIN_WAIT_1')
+  echo "$(date -u +%FT%TZ),$days,$tw,$est,$stuck" >>"$CSV"
+  if [ "$tw" -ge "$TW_WARN" ] || [ "$days" -ge "$UPTIME_WARN_DAYS" ]; then
+    echo "$(date -u +%FT%TZ) time_wait=$tw uptime_days=$days (limits: $TW_WARN, $UPTIME_WARN_DAYS d). Reboot before 49 days: see #3050." >"$WARN"
+  else
+    rm -f "$WARN"
+  fi
+  sleep "$INTERVAL"
+done

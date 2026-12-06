@@ -121,7 +121,7 @@ The trigger list is exhaustive; if an operation doesn't match it, `Edit` is fine
 
 **Your tools are whatever your runtime registers.** On the openai-agents
 runtime that is `zg_query, ast_grep, grep, glob_files, read_file, bash,
-edit_file, write_file` — so the `zg query` and `ast-grep` this document
+edit_file, write_file` — so the `zg` and `ast-grep` this document
 mandates are **tools you call directly**, not shell commands you type.
 
 **There is no type server, and you must not start one.** No `rust-analyzer`,
@@ -201,9 +201,9 @@ returns 13 unranked files; ast-grep needs the name you are trying to find.
 ZgQuery(question="where the null-padded column set for an unmatched outer join row is decided")
 ```
 ```bash
-zg query "where the null-padded column set for an unmatched outer join row is decided"
-zg query --fts "JoinCoordinator"          # lexical, when you DO know the term
-zg query --rg -F "merge_left_with_nulls"  # ripgrep, plus enclosing-symbol context
+zg "where the null-padded column set for an unmatched outer join row is decided"
+zg --fts "JoinCoordinator"          # lexical, when you DO know the term
+zg --rg -F "merge_left_with_nulls"  # ripgrep, plus enclosing-symbol context
 ```
 
 On this repo the first of those returns `coordinator/mod.rs →
@@ -228,7 +228,7 @@ words, and tells you it is not a claim about whether the code exists. Through
 
 ```
 Error: No zvec-grep index found for this workspace
-Code: ZVEC_GREP.ENGINE.SERVICE.WORKSPACE_INDEX_NOT_FOUND
+Code: ZVEC_GREP.ENGINE.SERVICE.ZG.ENGINE.NOT_FOUND
   agent_prompt: Ask the user whether this workspace should be indexed...
 ```
 
@@ -241,23 +241,23 @@ one yourself would recreate exactly that hazard.
 Fall back instead, in this order:
 
 ```bash
-zg query --rg -F "merge_left_with_nulls"   # no index needed; adds enclosing-symbol context
+zg --rg -F "merge_left_with_nulls"   # no index needed; adds enclosing-symbol context
 rg "null.?pad" src/                         # plain text
 ast-grep run --pattern '...' --lang rust src/
 ```
 
-`zg query --rg` works with no index at all and still gives you the enclosing
+`zg --rg` works with no index at all and still gives you the enclosing
 heading/symbol for each hit, so it is strictly better than bare `rg` for the
 locating phase. Nothing in this policy depends on the semantic index.
 
 **The index binds to your CURRENT DIRECTORY, and there is no flag to override
-it** (#2128 A). `zg query` resolves its workspace from cwd — `--workspace` does
+it** (#2128 A). `zg` resolves its workspace from cwd — `--workspace` does
 not exist on the indexed route; only `--rg` takes a path. Your cwd is your
 worktree, so this is normally invisible. It matters when it is not: an agent
 whose cwd is the master checkout, querying about a branch, gets **master's**
 snapshot — missing whatever the branch added, still holding whatever it removed,
 and silent about the difference. If you need to search a tree that is not your
-cwd, use `zg query --rg -F "<term>" <path>`, which takes one.
+cwd, use `zg --rg -F "<term>" <path>`, which takes one.
 
 Hits carry `status: possibly_stale`, but that is one line among many and does not
 distinguish "slightly behind" from "another branch entirely". **Never use the

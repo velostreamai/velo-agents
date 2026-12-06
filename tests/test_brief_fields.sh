@@ -157,10 +157,30 @@ verdict() {   # <label> <want rc> <want substring> <brief text>
 # Every brief below starts from this body, which satisfies every OTHER rule of the
 # lint (worktree, no-cd, STOP, incremental commits, commit authorization, the
 # PRE-GATE SWEEP heading of spec §14); only the validation shape varies.
-BODY=$'WORKTREE: /w\nDo NOT cd into it.\nSTOP and report if blocked.\nCommit after each step.\nYou may commit. Do NOT push.\n## PRE-GATE SWEEP\n'
+BODY_NO_DISC=$'WORKTREE: /w\nDo NOT cd into it.\nSTOP and report if blocked.\nCommit after each step.\nYou may commit. Do NOT push.\n## PRE-GATE SWEEP\n'
+# Spec §15: a brief that changes code SPECIFIES its discovery and edit tooling.
+BODY="${BODY_NO_DISC}"$'## Discovery\nzg "where the symbol is defined"\nno structural edit\n'
 PASS_MSG="satisfies the spec checklist"
 NEED_CMDS="no validation commands (spec §7)"
 NEED_SECTION="no '## Validation' section with content (spec §7)"
+
+echo "  spec §15: a brief that changes code specifies its discovery and edit tooling"
+NEED_DISC="no '## Discovery' section (spec §15)"
+verdict "a code brief with no Discovery section is refused"      1 "$NEED_DISC" "${BODY_NO_DISC}cargo check --no-default-features"$'\n'
+verdict "a Discovery section that never names zg is refused"     1 "never names zg" \
+        "${BODY_NO_DISC}cargo check --no-default-features"$'\n## Discovery\nast-grep: no structural edit\n'
+verdict "a Discovery section that never names ast-grep is refused" 1 "never names ast-grep" \
+        "${BODY_NO_DISC}cargo check --no-default-features"$'\n## Discovery\nzg "where the symbol is defined"\n'
+verdict "zg and 'no structural edit' satisfy it"                  0 "$PASS_MSG" \
+        "${BODY_NO_DISC}cargo check --no-default-features"$'\n## Discovery\nzg "where X is"; no structural edit\n'
+verdict "zg and an ast-grep pattern satisfy it"                   0 "$PASS_MSG" \
+        "${BODY_NO_DISC}cargo check --no-default-features"$'\n## Discovery\nzg "where X is"\nast-grep run --pattern "fn $N()" (expect 3)\n'
+verdict "a numbered '## 15. Discovery and edit tooling' counts"   0 "$PASS_MSG" \
+        "${BODY_NO_DISC}cargo check --no-default-features"$'\n## 15. Discovery and edit tooling\nzg "where X is"; no structural edit\n'
+verdict "a Discovery heading inside a code fence does not count"  1 "$NEED_DISC" \
+        "${BODY_NO_DISC}cargo check --no-default-features"$'\n```\n## Discovery\nzg x\nast-grep y\n```\n'
+verdict "an analysis-only brief needs no Discovery section"       0 "$PASS_MSG" \
+        $'# #9 — ANALYSIS ONLY\n'"${BODY_NO_DISC}"$'\n## Validation\nGround each claim in a file:line you read.\n'
 
 echo "  a brief that changes code still names its commands"
 verdict "cargo check passes"                            0 "$PASS_MSG"  "${BODY}cargo check --no-default-features"$'\n'
