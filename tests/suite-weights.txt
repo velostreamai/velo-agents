@@ -62,6 +62,7 @@
 1 test_history_routing.sh
 1 test_index_exclude.sh
 1 test_install_check.sh
+1 test_readme_covers_tools.sh
 1 test_leaked_tool_calls.py
 1 test_llama_server_run.sh
 1 test_llm_bench.sh

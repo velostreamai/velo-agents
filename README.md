@@ -236,6 +236,7 @@ one operator runs it, so scale beyond that is untested.
     velo_oai_tools.py              local tools openai-agents does not ship
     velo-lmstudio-agent-sdk.py     local LM Studio worker runner
     velo-llm-bench                 same-prompt speed bench for a worker:local server; prompt pinned to a commit
+    velo-local-setup               the LM Studio backend (`velo-local use lmstudio`): tunes LM Studio's runtime and per-model load config; idempotent
     velo-task                      detached work on a pinned, hash-locked Vanth (docs/velo-task-spec.md); Vanth is the only state: install-vanth, ensure-daemon, restart-daemon, run (required --timeout; tags session/issue/stage), status, wait, cancel, stop-override
     velo-task-lib.sh               the functions behind velo-task, sourced by it and by the two velo-task hooks, never a subcommand: the pinned install, the private daemon launch, run/status/wait/cancel, the in-flight query
     velo-task-state                the stdlib-python helper behind velo-task: json-get (no jq), jobs-ro (read-only SQLite on Vanth's jobs.sqlite), verdict-of (the closed verdict set), launch (exec with only the named variables), override-write/take
