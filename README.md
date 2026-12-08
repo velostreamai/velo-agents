@@ -10,6 +10,187 @@ and the tests** — never from the worker's self-report.
 
 ---
 
+## The software factory — what it is, the flow, how to use it
+
+This repo is the tooling for a small software factory: tickets go in one end, gated and merged pull requests come out the other, and
+every stage between is a command that refuses to proceed unless the stage before it left evidence. People (or one orchestrating
+Claude/Codex session) decide *what* to build and approve the design; workers write the code; independent reviewers gate it;
+merging is mechanical. Nothing in the flow trusts a self-report.
+
+### The flow
+
+```
+ issue ──► brief ──► dispatch ──► worker ──► PR ──► gates ──► merge
+ (label)  (spec)    (validate,    (cheap     (CI)   (review,    (only if gated
+                     worktree,     model,           check-code, against the
+                     launch)       policy)          check-spec) CURRENT head)
+                         │             │              │             │
+                         └── record ◄──┴── status ◄───┴── sweep ◄───┘      velo-orchestrd watches all of it
+```
+
+| stage | what happens | tool |
+|---|---|---|
+| **Intake** | The issue carries a `worker:*` label (which model does it). The orchestrator writes a *brief*: objective, files, acceptance criteria, a Discovery section. The brief is linted, and the dispatch refuses a ticket with an open design question. | `velo-brief-lint.sh`, `velo-spec-review` |
+| **Dispatch** | Validates the ticket against reality (stale anchors, wrong site counts), prepares a worktree off current `master`, assigns the issue, builds a `zg` index, launches the worker. | `velo-dispatch` |
+| **Work** | The worker (local Qwen4, DeepSeek, Haiku, GLM, or Codex) implements under one shared policy: ast-grep for structural edits, no test deletion, no swallowed errors, the pre-push gate. | `velo-openai-agents-runner.py`, `velo_oai_tools.py` (tools and the zg-first gate), `zg` |
+| **Record** | Every run's outcome is appended, never overwritten, and the next dispatch consults it. Status is read from git and the tests. | `velo-record`, `velo-status`, `velo-watch` |
+| **Gate** | Each PR needs the gates its diff calls for, each on the model that has earned it: code-review (Codex), check-code, check-spec. A gate result is stamped with the commit it ran against; a leg that did not run is never counted as a pass. | `velo-pr-gate`, `velo-gate-run`, `velo-gate-finish`, `velo-gate-sweep` |
+| **Merge** | Refuses unless the PR is `gate:passed` at the current head sha and CI is green. | `velo-merge` |
+| **Supervise** | An always-on, LLM-free checker detects finished work, posts reports, merges, dispatches the next ticket and escalates what needs a person. Detached long jobs survive across sessions. | `velo-orchestrd`, `velo-attention`, `velo-task` |
+
+### Why it is a factory and not a pile of scripts
+- **One policy, many workers.** `rules/velo-impl.md` binds every worker, whichever model runs it; the brief cannot override it.
+- **Evidence over claims.** Each stage reads git, the tests, the CI rollup and the gate label. A worker that "reports success" having run
+  nothing is caught because the check is the diff, not the report.
+- **Refusals are the quality control.** Stale anchors, an unlinted brief, a gate stamped at an old sha, a waiver without a named
+  approver: each is a hard stop with a reason, not a warning.
+- **Cost is routed.** Free local first, a very cheap API model when turnaround matters, an expensive one only where a wrong answer costs more.
+
+### Using it — the short version
+```bash
+velo-local status                                  # which local backend is up (llama is the default)
+gh issue edit 1898 --add-label worker:local        # route the ticket (local = free)
+velo-dispatch 1898 brief.md --dry-run              # run every check, launch nothing
+velo-dispatch 1898 brief.md --wait                 # launch; run it in the background and wait
+velo-status -v                                     # every worker in one call
+velo-pr-gate 1902 --plan                           # which gates a PR needs, on which models
+velo-gate-run 1902 scope.md                        # one gate round (run in the background)
+velo-gate-finish 1902 <sha> --pass ...             # post the reports, record the verdict
+velo-merge 1902                                    # only if gated against the current head
+```
+Each step is explained in [Usage](#usage) and [Reviewing the result](#reviewing-the-result). The hard rules are the ones a worker would
+break first: never hand-roll a worker launch (`velo-dispatch` is the only door), never merge by hand, and verify a result from `git`.
+
+### What it does not do
+It does not choose the design: a ticket with an open design question is refused (`needs-design`). It does not replace the person who
+approves a merge on a risky change. It is built around Velostream's workflow; `VELO_REPO` points it at another repository.
+
+### Roles
+| role | who | decides | never does |
+|---|---|---|---|
+| **Orchestrator** | a Claude or Codex session (or you) | scope, design, which worker, whether to escalate | write the code, or trust a worker's report |
+| **Worker** | the model named by the issue's `worker:*` label | how to implement a pinned design | choose between design options, delete a test, swallow an error |
+| **Reviewers** | Codex (code-review), the free tier (check-code), `velo-local` (check-spec) | pass or block a PR, per gate | review a commit they were not run against |
+| **Supervisor** | `velo-orchestrd` (no LLM) | nothing: it detects, posts, merges what is already gated, escalates the rest | make a judgement call |
+| **Person** | you | design decisions, risky merges, who may sign a waiver | |
+
+### When a stage fails
+- **A worker stops part-way** (a STOP condition, a timeout, a killed session): `velo-dispatch <issue> brief.md --resume` keeps the tree, the
+  branch and the commits and refuses rather than repairs. See [Resuming a run that stopped](#resuming-a-run-that-stopped--resume).
+- **A re-dispatch after a failure** reads the issue's record first and refuses the same or a lower tier after a non-landed outcome (tier order
+  `local < deepseek < haiku < glm < codex`); `--same-tier '<reason>'` repeats a tier on purpose and the reason is logged. See
+  [Re-dispatching](#7-re-dispatching--the-record-now-decides-whether-you-may).
+- **A gate leg did not run** is never a pass; skipping one is a recorded waiver naming who approved it. **A gate stamped at an old sha** blocks
+  `velo-merge` until the gates run again at the current head.
+
+### What it measures
+Every dispatch appends one record to `<issue>.result.jsonl` when its worker exits, crashes and timeouts included: outcome, worker, turns,
+wall clock, commits, cost (`null` unless the price was real). `velo-status <issue>` renders them, and the re-dispatch guard reads them back.
+See [what a run actually cost](#6-read-what-the-run-actually-cost--issueresultjsonl). A complete worked ticket is
+[`.agents/tasks/1898.json`](#worked-example--agentstasks1898json).
+
+### What you can rely on
+1. A gate result is only valid for the commit it ran against.
+2. A planned gate leg that did not run is never counted as a pass.
+3. A result is verified from `git` and the tests, never from the worker's own report.
+4. Records are appended, never overwritten, so a failed attempt stays visible.
+5. A raw worker launch (`nohup`, `codex exec`) is denied by a hook in a Claude session, so launches go through `velo-dispatch` and pass the same checks.
+
+### How it uses GitHub issues
+The issue is the coordination surface; nothing else keeps a queue or a state file ([full rules](#coordination-lives-on-the-github-issue)).
+| signal | where | what it does |
+|---|---|---|
+| `worker:*` label | issue | routes the ticket to one model; zero or two is a refusal |
+| `needs-design`, `blocked`, `triage-needed` | issue | `velo-dispatch` refuses until the question, the dependency or the staleness is resolved |
+| assignee | issue | set only at launch, so it means a worker is or was really running |
+| `[#PARENT]` in a child's title and PR title | issue, PR | ties phases to an umbrella; `velo-status` shows progress against it |
+| rulings, findings, completion notes | issue and PR comments | what the next dispatch reads; a ruling posted after the spec was reviewed marks the spec stale |
+| `gate: <name> @ <sha>` and `gate:running\|passed\|blocked\|none` | PR | the gate state `velo-merge` checks against the current head |
+
+### How work is sized into phases
+Sizing is decided before dispatch, by the orchestrator, and enforced twice; the factory does not split a ticket on its own.
+- **PR size cap:** each PR is at most about 300 changed lines of source and docs and at most 5 files (tests are not counted, but each new
+  test file is named in the brief). A worker that finds the work is bigger STOPs before coding and reports the split it proposes
+  (`rules/worker-pre-gate-sweep.md`; `velo-dispatch` appends the cap to a brief that lacks it).
+- **Phases are child issues.** A large change becomes an umbrella with one child issue per phase, each titled `[#PARENT] ...`, each with its own
+  brief, worktree, branch and gate round. The ADR-707 work ran as phases 5a, 5c, 6, 7d and so on.
+- **The turn budget scales with the declared blast radius.** The task spec lists the files a ticket touches: 1-4 files get 250 turns, 5-7 get
+  350, 8 or more get 450, and `VELO_MAX_TURNS` overrides. A flat 250 once killed a 9-file, ~1,400-line ticket (#2980) at 90% done.
+- **Dispatch computes the blast radius and compares it with the declared one**, so a ticket that grew since it was written is caught before launch.
+
+### Memory — what the factory remembers, and where
+A worker has no memory between runs. Continuity lives in files and threads that the next run, gate or dispatch reads back.
+| what | where | read by |
+|---|---|---|
+| decisions, rulings, findings | the issue and PR threads | the next dispatch, the reviewers |
+| the pinned design, anchors, blast radius | `.agents/tasks/<issue>.json`, in git | `velo-dispatch`, the worker |
+| what each run did and cost | `~/.agents/state/records/<issue>.result.jsonl`, append-only | the re-dispatch guard, `velo-status`, `velo-orchestrd` |
+| the worker's reasoning trail (a `WHY:` line per change, heartbeats, STOP triggers) | `agent.log` in the worktree | the orchestrator; `velo-orchestrd` reads it to tell a stalled worker from a working one |
+| every check a dispatch ran | `~/.agents/state/dispatch/<issue>/dispatch-<UTC>.log` | you, when a dispatch behaves oddly |
+| gate state | `~/.agents/state/gate/<pr>/` plus the PR labels | `velo-merge`, `velo-gate-sweep` |
+| the rules every worker obeys | `rules/*.md`, spliced into each system prompt | every worker |
+| why each tool change was made | `CHANGELOG.md` | whoever edits the tooling |
+| the code index | a per-worktree `zg` snapshot, which does not track edits | the worker, for locating code only |
+
+Your own assistant memory (preferences, standing rules) is separate and lives outside this repo.
+
+### How tool use drives the worker
+A worker is a loop of tool calls, so the factory steers the loop through the tools instead of through prose.
+- **Search order is enforced.** `zg_query` is a declared tool, and the zg-first gate refuses a `grep` until `zg_query` has been tried (two refusals at most;
+  `VELO_ZG_FIRST=0` turns it off). A documented command had been used zero times in 24 runs; a declared tool is reached for first.
+- **Structural edits go through `ast-grep`.** Policy requires it for renames, signature changes and match-arm rewrites, with a logged decision per edit.
+  `Edit` is for single-file changes, `Write` only for new files.
+- **The worker starts with the code pre-read.** `velo-site-digest` resolves the brief's anchors into a signature map before launch,
+  saving the first ~70 tool calls of locating code.
+- **The loop is bounded and observable.** A turn cap (scaled as above), a wall-clock timeout and a tripwire in the brief stop runaway scope;
+  each tool call is logged with its arguments and outcome, and the run's totals include leaked tool calls (a call emitted as plain text, which
+  executes nothing).
+- **Verification is by tool too.** The worker's result is judged from `git`, `cargo check` and the tests, not from what it says it did.
+
+### Context management and the runner
+`bin/velo-openai-agents-runner.py` is the one runner that turns a brief into a tool-call loop on the openai-agents SDK. Context is the scarce
+resource: the whole conversation is replayed on every turn, so each turn costs more than the last, and on the local model a changing prefix
+also defeats the server's prompt cache. The runner manages it in six ways.
+1. **Fixed prompt order.** The registered-tool contract goes first, then the policy (`velo-impl.md`), then the brief, the site digest and a
+   TURN BUDGET block. Position mattered: the same contract appended after the policy left `ast_grep` and `zg_query` at zero calls in a live run.
+2. **Compaction of old tool output.** Once the tool outputs in context pass 90,000 characters (about 26K tokens), the oldest are replaced by a
+   one-line stub until 50,000 remain; the latest six are never touched. A stubbed output stays stubbed. That is deliberate: a sliding window
+   changes the prefix every turn, misses the prompt cache and costs more than it saves, so it steps instead. Only tool outputs are stubbed;
+   nothing summarises the conversation.
+3. **Read discipline in the prompt.** Locate with `zg` and `ast-grep`, not `sed -n 'A,Bp'` slices; read a file wide in one call; batch
+   independent reads into one turn; use the site digest rather than re-reading what it shows.
+4. **A visible turn budget.** The worker is told its turn count, to deliver by turn N-4, to stop starting new work at 70%, and to commit after
+   every logical step. A model with output headroom for reasoning is given a generous per-model `max_tokens` (65,536 by default), because
+   under-budgeting does not degrade a run, it kills it after arbitrary spend. A cost ceiling (`--max-budget-usd`) stops a run that has spent it.
+5. **Recovery from a turn that ends wrongly.** An empty final turn (no text, no tool call) is not a finish: it is nudged back up to 3 times,
+   then fails loudly. A written reply that did nothing, with the worktree byte-for-byte unchanged since the run began, is nudged up to 3 times
+   too, with `STOP: <reason>` as the way to admit being blocked. Read-only runs, runs that edited or committed, and a declared STOP are accepted.
+   Transient provider errors are retried with capped exponential backoff and `Retry-After`, and anything else surfaces unchanged.
+6. **Salvage on failure.** A run that dies (timeout, turn cap, budget, error) gets a checkpoint commit of its uncommitted work, never for a
+   read-only task, plus a transcript dump. Two runs once lost everything to a wall-clock timeout; asking the model to commit is a request,
+   and salvage is enforcement.
+
+Every tool call is logged with its arguments and outcome; a call emitted as plain text instead of a real tool call is counted as a leaked tool
+call and reported in the run totals, because it executes nothing.
+
+### How it compares to other software factories
+"Software factory" is now a common label for AI-driven delivery pipelines, used for everything from Factory's maturity ladder to the
+no-human-code end of the spectrum, so this is a positioning against their public descriptions, not a benchmark.
+
+| | what it is | where velo-agents differs |
+|---|---|---|
+| **StrongDM's "dark factory"** ([overview](https://simonwillison.net/2026/Feb/7/software-factory)) | agents write, test and ship with no human code review, judged by scenario tests | velo-agents keeps a person at design and risky-merge decisions, and merge needs real CI green. Its reviewers are also LLMs, so the circularity critique ([Stanford Law](https://law.stanford.edu/2026/02/08/built-by-agents-tested-by-agents-trusted-by-whom/)) applies to the gates, which is why merge also needs CI and Codex, not the free reviewer, is the gating leg |
+| **OpenAI Symphony** ([announcement](https://openai.com/index/open-source-codex-orchestration-symphony)) | an orchestration spec that turns Linear issues into per-issue agent workspaces and restarts agents that stall | the closest in shape: issue → isolated workspace → agent. velo-agents routes by GitHub label across several cheaper models with an escalation guard, and adds the sha-stamped gate and merge refusal. Symphony is a spec over Codex; this is a concrete, repo-specific toolset |
+| **Factory.ai** ([software factory](https://factory.ai/news/software-factory)) | a hosted platform whose pitch is autonomy that matures gradually, per organisation | velo-agents is self-hosted and cost-routed (free local first), and does not claim end-to-end autonomy |
+| **OpenHands and similar agent platforms** ([survey](https://www.openhands.dev/blog/best-coding-agents)) | a platform layer around coding agents | those run the agent; velo-agents mostly governs it: dispatch checks, gates, merge conditions, records |
+
+Typical of the conservative design most published factories settle on ([overview](https://www.sonarsource.com/resources/library/what-is-an-agentic-software-factory/)):
+work from a queue, isolated workspaces, automatic verification, a human at an explicit merge gate. That is where this sits.
+**Where it is weaker:** it is built for one repository's workflow on macOS and GitHub (launchd, `gh`), it has no scenario or holdout testing, and
+one operator runs it, so scale beyond that is untested.
+
+---
+
 ## Layout
 
 ```
@@ -39,6 +220,13 @@ and the tests** — never from the worker's self-report.
     velo-worktree-lib.sh           worktree derivations shared by velo-status + velo-record
     velo-repo-lib.sh               WHICH repo the tools work on (`VELO_REPO`): the one place that spells the default, plus the tree, worktree, base-branch and state-path rules for any other repo. Sourced by every script that calls `gh`; must sit beside them
     zg                             discovery-search shim — the `zg` the policy tells workers to run
+    velo-zg                        run zg against a given worktree's index without a persistent cd: `velo-zg <worktree> "<question>"`, `--callers`, `--rg`
+    velo_zg_tool.py                `zg_query` as a first-class runner tool (a documented command was used zero times in 24 runs; a declared tool is reached for first)
+    velo-site-digest               pre-reads the code a brief names: resolves each sidecar anchor with ast-grep into a signature map the worker starts from
+    velo-socket-monitor            samples TIME_WAIT count and uptime to a CSV and writes a WARN file near the macOS 26 TIME_WAIT wedge (#3050)
+    velo-launchd-lib.sh            the launchd agent lifecycle shared by velo-llama-server and velo-sushi-server
+    velo-record-backfill           repairs dispatch records that claimed billed provenance over a cost they never carried (#2107)
+    velo-vercel-runner.mjs         SPIKE: a third worker runtime on the Vercel AI SDK
     velo_worker_runner.py          the one worker runner, two provider profiles
     velo_sdk_patches.py            corrections to the ROLLBACK sdk, applied at import
     velo_runner_lib.py             salvage-on-failure and other runner-side helpers
@@ -48,6 +236,7 @@ and the tests** — never from the worker's self-report.
     velo_oai_tools.py              local tools openai-agents does not ship
     velo-lmstudio-agent-sdk.py     local LM Studio worker runner
     velo-llm-bench                 same-prompt speed bench for a worker:local server; prompt pinned to a commit
+    velo-local-setup               the LM Studio backend (`velo-local use lmstudio`): tunes LM Studio's runtime and per-model load config; idempotent
     velo-task                      detached work on a pinned, hash-locked Vanth (docs/velo-task-spec.md); Vanth is the only state: install-vanth, ensure-daemon, restart-daemon, run (required --timeout; tags session/issue/stage), status, wait, cancel, stop-override
     velo-task-lib.sh               the functions behind velo-task, sourced by it and by the two velo-task hooks, never a subcommand: the pinned install, the private daemon launch, run/status/wait/cancel, the in-flight query
     velo-task-state                the stdlib-python helper behind velo-task: json-get (no jq), jobs-ro (read-only SQLite on Vanth's jobs.sqlite), verdict-of (the closed verdict set), launch (exec with only the named variables), override-write/take
@@ -226,7 +415,7 @@ carrying.
 | need | for |
 |---|---|
 | `OPENROUTER_API_KEY` in the environment | DeepSeek, Haiku and GLM workers |
-| `velo-llama-server setup` (once per machine) | the free local worker: llama-server (Homebrew llama.cpp, launchd) serving the model named in `bin/velo-local.conf`, the default backend. `velo-local use lmstudio\|llama\|sushi` switches to tuned LM Studio (prepared by `velo-local-setup`), to Sushi on MLX (`velo-sushi-server`, on trial) and back; `velo-local status` shows which. Override per run with `VELO_LMSTUDIO_URL`. |
+| `velo-llama-server setup` (once per machine) | the free local worker: `llama-server` from a pinned mainline llama.cpp build (downloaded into the state directory, run by launchd) serving the model named in `bin/velo-local.conf` — currently Qwen4-35B-A3B UD-Q4_K_XL with an MTP draft head, port 8091. It is the default backend. `velo-local use lmstudio\|llama\|sushi` switches; LM Studio stays installed but holds no model while llama serves. See [Phone access](#phone-access-to-the-local-model) |
 | `gh`, authenticated | issue/PR validation |
 | `python3`, `jq`, `git`, `cargo`, `cargo-nextest`, `ast-grep` | dispatch + worker runtime |
 | **Node 22+** (optional) | the `zg` discovery index built per worktree at dispatch. Absent, dispatch warns and workers fall back to `rg` + `ast-grep`. `npm i -g @zvec/zvec-grep` makes it fast; without it the `zg` shim falls back to `npx` per call |
@@ -637,11 +826,28 @@ log looked like a report because the brief is echoed before the model is called.
 If you substitute a different reviewer, **declare it in the gate comment** — the
 label must not imply a reviewer that never ran.
 
+## Phone access to the local model
+
+`llama-server` listens on `127.0.0.1:8091` only. To use it from a phone, put it on your Tailscale tailnet; do not bind it to a public address.
+
+1. Sign Tailscale in on the Mac and the phone (same account).
+2. Create the key file once: `python3 -c "import secrets;print(secrets.token_urlsafe(32))" > ~/.agents/state/llama-phone-key && chmod 600 ~/.agents/state/llama-phone-key`.
+   When that file exists, `velo-llama-server run` starts the server with `LLAMA_API_KEY="lm-studio,<key>"`. `lm-studio` stays valid because the
+   runner and `velo-local` send it; the secret is for remote clients. Restart the launchd agent after creating or rotating it.
+3. Enable Serve for the tailnet (a one-time admin step; the first `tailscale serve` prints the link), then `tailscale serve --bg 8091`.
+4. On the phone use `https://<mac>.<tailnet>.ts.net/v1` with the key and model `qwen4-35b-a3b-ud`, or open the root URL for the built-in chat UI.
+   Stop sharing with `tailscale serve --https=443 off`.
+
+The server runs one request at a time, so phone chats queue behind worker jobs. Anything that calls `/v1/...` by hand needs
+`-H "Authorization: Bearer lm-studio"`; `/health` stays open.
+
+---
+
 ## The five workers
 
 | skill | model | cost | pick it for |
 |---|---|---|---|
-| `velo-local` | `qwen3.8-flash-next-ud` (LM Studio, llama.cpp >= 2.46.0, 262K ctx) | **free** | triage, investigation, check-spec, second-opinion review; latency-insensitive only (#2235) |
+| `velo-local` | `qwen4-35b-a3b-ud` (llama.cpp `llama-server`, MTP speculative decoding, 262K ctx, reasoning effort `low`) | **free** | triage, investigation, check-spec, second-opinion review; latency-insensitive only (#2235) |
 | `velo-deepseek` | `deepseek/deepseek-v4-flash-0731` | **very cheap** | fast scoped implementation against a pinned design |
 | `velo-haiku` | `anthropic/claude-haiku-5.5` | **cheap** ($0.10/M in, $0.50/M out) | the DeepSeek-shaped job on the Claude leg — scoped implementation when Anthropic is the preferred family |
 | `velo-glm` | `z-ai/glm-5.3-flash` | **pricier, good value** | multi-step reasoning, per-case classification judgement |

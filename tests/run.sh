@@ -212,6 +212,7 @@ suite test_runner_path.sh bash "$HERE/test_runner_path.sh"
 echo
 echo "── install --check drift (pyc artifacts) ──────────────"
 suite test_install_check.sh bash "$HERE/test_install_check.sh"
+suite test_readme_covers_tools.sh bash "$HERE/test_readme_covers_tools.sh"
 echo
 echo "── velo-task v2 (install, daemon, run/status/wait/cancel, hooks) ──"
 suite test_velo_task.sh bash "$HERE/test_velo_task.sh"
