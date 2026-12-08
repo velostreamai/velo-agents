@@ -96,6 +96,57 @@ See [what a run actually cost](#6-read-what-the-run-actually-cost--issueresultjs
 4. Records are appended, never overwritten, so a failed attempt stays visible.
 5. A raw worker launch (`nohup`, `codex exec`) is denied by a hook in a Claude session, so launches go through `velo-dispatch` and pass the same checks.
 
+### How it uses GitHub issues
+The issue is the coordination surface; nothing else keeps a queue or a state file ([full rules](#coordination-lives-on-the-github-issue)).
+| signal | where | what it does |
+|---|---|---|
+| `worker:*` label | issue | routes the ticket to one model; zero or two is a refusal |
+| `needs-design`, `blocked`, `triage-needed` | issue | `velo-dispatch` refuses until the question, the dependency or the staleness is resolved |
+| assignee | issue | set only at launch, so it means a worker is or was really running |
+| `[#PARENT]` in a child's title and PR title | issue, PR | ties phases to an umbrella; `velo-status` shows progress against it |
+| rulings, findings, completion notes | issue and PR comments | what the next dispatch reads; a ruling posted after the spec was reviewed marks the spec stale |
+| `gate: <name> @ <sha>` and `gate:running\|passed\|blocked\|none` | PR | the gate state `velo-merge` checks against the current head |
+
+### How work is sized into phases
+Sizing is decided before dispatch, by the orchestrator, and enforced twice; the factory does not split a ticket on its own.
+- **PR size cap:** each PR is at most about 300 changed lines of source and docs and at most 5 files (tests are not counted, but each new
+  test file is named in the brief). A worker that finds the work is bigger STOPs before coding and reports the split it proposes
+  (`rules/worker-pre-gate-sweep.md`; `velo-dispatch` appends the cap to a brief that lacks it).
+- **Phases are child issues.** A large change becomes an umbrella with one child issue per phase, each titled `[#PARENT] ...`, each with its own
+  brief, worktree, branch and gate round. The ADR-707 work ran as phases 5a, 5c, 6, 7d and so on.
+- **The turn budget scales with the declared blast radius.** The task spec lists the files a ticket touches: 1-4 files get 250 turns, 5-7 get
+  350, 8 or more get 450, and `VELO_MAX_TURNS` overrides. A flat 250 once killed a 9-file, ~1,400-line ticket (#2980) at 90% done.
+- **Dispatch computes the blast radius and compares it with the declared one**, so a ticket that grew since it was written is caught before launch.
+
+### Memory — what the factory remembers, and where
+A worker has no memory between runs. Continuity lives in files and threads that the next run, gate or dispatch reads back.
+| what | where | read by |
+|---|---|---|
+| decisions, rulings, findings | the issue and PR threads | the next dispatch, the reviewers |
+| the pinned design, anchors, blast radius | `.agents/tasks/<issue>.json`, in git | `velo-dispatch`, the worker |
+| what each run did and cost | `~/.agents/state/records/<issue>.result.jsonl`, append-only | the re-dispatch guard, `velo-status`, `velo-orchestrd` |
+| the worker's reasoning trail (a `WHY:` line per change, heartbeats, STOP triggers) | `agent.log` in the worktree | the orchestrator; `velo-orchestrd` reads it to tell a stalled worker from a working one |
+| every check a dispatch ran | `~/.agents/state/dispatch/<issue>/dispatch-<UTC>.log` | you, when a dispatch behaves oddly |
+| gate state | `~/.agents/state/gate/<pr>/` plus the PR labels | `velo-merge`, `velo-gate-sweep` |
+| the rules every worker obeys | `rules/*.md`, spliced into each system prompt | every worker |
+| why each tool change was made | `CHANGELOG.md` | whoever edits the tooling |
+| the code index | a per-worktree `zg` snapshot, which does not track edits | the worker, for locating code only |
+
+Your own assistant memory (preferences, standing rules) is separate and lives outside this repo.
+
+### How tool use drives the worker
+A worker is a loop of tool calls, so the factory steers the loop through the tools instead of through prose.
+- **Search order is enforced.** `zg_query` is a declared tool, and the zg-first gate refuses a `grep` until `zg_query` has been tried (two refusals at most;
+  `VELO_ZG_FIRST=0` turns it off). A documented command had been used zero times in 24 runs; a declared tool is reached for first.
+- **Structural edits go through `ast-grep`.** Policy requires it for renames, signature changes and match-arm rewrites, with a logged decision per edit.
+  `Edit` is for single-file changes, `Write` only for new files.
+- **The worker starts with the code pre-read.** `velo-site-digest` resolves the brief's anchors into a signature map before launch,
+  saving the first ~70 tool calls of locating code.
+- **The loop is bounded and observable.** A turn cap (scaled as above), a wall-clock timeout and a tripwire in the brief stop runaway scope;
+  each tool call is logged with its arguments and outcome, and the run's totals include leaked tool calls (a call emitted as plain text, which
+  executes nothing).
+- **Verification is by tool too.** The worker's result is judged from `git`, `cargo check` and the tests, not from what it says it did.
+
 ### How it compares to other software factories
 "Software factory" is now a common label for AI-driven delivery pipelines, used for everything from Factory's maturity ladder to the
 no-human-code end of the spectrum, so this is a positioning against their public descriptions, not a benchmark.
