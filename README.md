@@ -10,6 +10,63 @@ and the tests** — never from the worker's self-report.
 
 ---
 
+## The software factory — what it is, the flow, how to use it
+
+This repo is the tooling for a small software factory: tickets go in one end, gated and merged pull requests come out the other, and
+every stage between is a command that refuses to proceed unless the stage before it left evidence. People (or one orchestrating
+Claude/Codex session) decide *what* to build and approve the design; workers write the code; independent reviewers gate it;
+merging is mechanical. Nothing in the flow trusts a self-report.
+
+### The flow
+
+```
+ issue ──► brief ──► dispatch ──► worker ──► PR ──► gates ──► merge
+ (label)  (spec)    (validate,    (cheap     (CI)   (review,    (only if gated
+                     worktree,     model,           check-code, against the
+                     launch)       policy)          check-spec) CURRENT head)
+                         │             │              │             │
+                         └── record ◄──┴── status ◄───┴── sweep ◄───┘      velo-orchestrd watches all of it
+```
+
+| stage | what happens | tool |
+|---|---|---|
+| **Intake** | The issue carries a `worker:*` label (which model does it). The orchestrator writes a *brief*: objective, files, acceptance criteria, a Discovery section. The brief is linted, and the dispatch refuses a ticket with an open design question. | `velo-brief-lint.sh`, `velo-spec-review` |
+| **Dispatch** | Validates the ticket against reality (stale anchors, wrong site counts), prepares a worktree off current `master`, assigns the issue, builds a `zg` index, launches the worker. | `velo-dispatch` |
+| **Work** | The worker (local Qwen4, DeepSeek, Haiku, GLM, or Codex) implements under one shared policy: ast-grep for structural edits, no test deletion, no swallowed errors, the pre-push gate. | `velo-openai-agents-runner.py`, `velo_oai_tools.py` (tools and the zg-first gate), `zg` |
+| **Record** | Every run's outcome is appended, never overwritten, and the next dispatch consults it. Status is read from git and the tests. | `velo-record`, `velo-status`, `velo-watch` |
+| **Gate** | Each PR needs the gates its diff calls for, each on the model that has earned it: code-review (Codex), check-code, check-spec. A gate result is stamped with the commit it ran against; a leg that did not run is never counted as a pass. | `velo-pr-gate`, `velo-gate-run`, `velo-gate-finish`, `velo-gate-sweep` |
+| **Merge** | Refuses unless the PR is `gate:passed` at the current head sha and CI is green. | `velo-merge` |
+| **Supervise** | An always-on, LLM-free checker detects finished work, posts reports, merges, dispatches the next ticket and escalates what needs a person. Detached long jobs survive across sessions. | `velo-orchestrd`, `velo-attention`, `velo-task` |
+
+### Why it is a factory and not a pile of scripts
+- **One policy, many workers.** `rules/velo-impl.md` binds every worker, whichever model runs it; the brief cannot override it.
+- **Evidence over claims.** Each stage reads git, the tests, the CI rollup and the gate label. A worker that "reports success" having run
+  nothing is caught because the check is the diff, not the report.
+- **Refusals are the quality control.** Stale anchors, an unlinted brief, a gate stamped at an old sha, a waiver without a named
+  approver: each is a hard stop with a reason, not a warning.
+- **Cost is routed.** Free local first, a very cheap API model when turnaround matters, an expensive one only where a wrong answer costs more.
+
+### Using it — the short version
+```bash
+velo-local status                                  # which local backend is up (llama is the default)
+gh issue edit 1898 --add-label worker:local        # route the ticket (local = free)
+velo-dispatch 1898 brief.md --dry-run              # run every check, launch nothing
+velo-dispatch 1898 brief.md --wait                 # launch; run it in the background and wait
+velo-status -v                                     # every worker in one call
+velo-pr-gate 1902 --plan                           # which gates a PR needs, on which models
+velo-gate-run 1902 scope.md                        # one gate round (run in the background)
+velo-gate-finish 1902 <sha> --pass ...             # post the reports, record the verdict
+velo-merge 1902                                    # only if gated against the current head
+```
+Each step is explained in [Usage](#usage) and [Reviewing the result](#reviewing-the-result). The hard rules are the ones a worker would
+break first: never hand-roll a worker launch (`velo-dispatch` is the only door), never merge by hand, and verify a result from `git`.
+
+### What it does not do
+It does not choose the design: a ticket with an open design question is refused (`needs-design`). It does not replace the person who
+approves a merge on a risky change. It is built around Velostream's workflow; `VELO_REPO` points it at another repository.
+
+---
+
 ## Layout
 
 ```
@@ -39,6 +96,13 @@ and the tests** — never from the worker's self-report.
     velo-worktree-lib.sh           worktree derivations shared by velo-status + velo-record
     velo-repo-lib.sh               WHICH repo the tools work on (`VELO_REPO`): the one place that spells the default, plus the tree, worktree, base-branch and state-path rules for any other repo. Sourced by every script that calls `gh`; must sit beside them
     zg                             discovery-search shim — the `zg` the policy tells workers to run
+    velo-zg                        run zg against a given worktree's index without a persistent cd: `velo-zg <worktree> "<question>"`, `--callers`, `--rg`
+    velo_zg_tool.py                `zg_query` as a first-class runner tool (a documented command was used zero times in 24 runs; a declared tool is reached for first)
+    velo-site-digest               pre-reads the code a brief names: resolves each sidecar anchor with ast-grep into a signature map the worker starts from
+    velo-socket-monitor            samples TIME_WAIT count and uptime to a CSV and writes a WARN file near the macOS 26 TIME_WAIT wedge (#3050)
+    velo-launchd-lib.sh            the launchd agent lifecycle shared by velo-llama-server and velo-sushi-server
+    velo-record-backfill           repairs dispatch records that claimed billed provenance over a cost they never carried (#2107)
+    velo-vercel-runner.mjs         SPIKE: a third worker runtime on the Vercel AI SDK
     velo_worker_runner.py          the one worker runner, two provider profiles
     velo_sdk_patches.py            corrections to the ROLLBACK sdk, applied at import
     velo_runner_lib.py             salvage-on-failure and other runner-side helpers
@@ -226,7 +290,7 @@ carrying.
 | need | for |
 |---|---|
 | `OPENROUTER_API_KEY` in the environment | DeepSeek, Haiku and GLM workers |
-| `velo-llama-server setup` (once per machine) | the free local worker: llama-server (Homebrew llama.cpp, launchd) serving the model named in `bin/velo-local.conf`, the default backend. `velo-local use lmstudio\|llama\|sushi` switches to tuned LM Studio (prepared by `velo-local-setup`), to Sushi on MLX (`velo-sushi-server`, on trial) and back; `velo-local status` shows which. Override per run with `VELO_LMSTUDIO_URL`. |
+| `velo-llama-server setup` (once per machine) | the free local worker: `llama-server` from a pinned mainline llama.cpp build (downloaded into the state directory, run by launchd) serving the model named in `bin/velo-local.conf` — currently Qwen4-35B-A3B UD-Q4_K_XL with an MTP draft head, port 8091. It is the default backend. `velo-local use lmstudio\|llama\|sushi` switches; LM Studio stays installed but holds no model while llama serves. See [Phone access](#phone-access-to-the-local-model) |
 | `gh`, authenticated | issue/PR validation |
 | `python3`, `jq`, `git`, `cargo`, `cargo-nextest`, `ast-grep` | dispatch + worker runtime |
 | **Node 22+** (optional) | the `zg` discovery index built per worktree at dispatch. Absent, dispatch warns and workers fall back to `rg` + `ast-grep`. `npm i -g @zvec/zvec-grep` makes it fast; without it the `zg` shim falls back to `npx` per call |
@@ -637,11 +701,28 @@ log looked like a report because the brief is echoed before the model is called.
 If you substitute a different reviewer, **declare it in the gate comment** — the
 label must not imply a reviewer that never ran.
 
+## Phone access to the local model
+
+`llama-server` listens on `127.0.0.1:8091` only. To use it from a phone, put it on your Tailscale tailnet; do not bind it to a public address.
+
+1. Sign Tailscale in on the Mac and the phone (same account).
+2. Create the key file once: `python3 -c "import secrets;print(secrets.token_urlsafe(32))" > ~/.agents/state/llama-phone-key && chmod 600 ~/.agents/state/llama-phone-key`.
+   When that file exists, `velo-llama-server run` starts the server with `LLAMA_API_KEY="lm-studio,<key>"`. `lm-studio` stays valid because the
+   runner and `velo-local` send it; the secret is for remote clients. Restart the launchd agent after creating or rotating it.
+3. Enable Serve for the tailnet (a one-time admin step; the first `tailscale serve` prints the link), then `tailscale serve --bg 8091`.
+4. On the phone use `https://<mac>.<tailnet>.ts.net/v1` with the key and model `qwen4-35b-a3b-ud`, or open the root URL for the built-in chat UI.
+   Stop sharing with `tailscale serve --https=443 off`.
+
+The server runs one request at a time, so phone chats queue behind worker jobs. Anything that calls `/v1/...` by hand needs
+`-H "Authorization: Bearer lm-studio"`; `/health` stays open.
+
+---
+
 ## The five workers
 
 | skill | model | cost | pick it for |
 |---|---|---|---|
-| `velo-local` | `qwen3.8-flash-next-ud` (LM Studio, llama.cpp >= 2.46.0, 262K ctx) | **free** | triage, investigation, check-spec, second-opinion review; latency-insensitive only (#2235) |
+| `velo-local` | `qwen4-35b-a3b-ud` (llama.cpp `llama-server`, MTP speculative decoding, 262K ctx, reasoning effort `low`) | **free** | triage, investigation, check-spec, second-opinion review; latency-insensitive only (#2235) |
 | `velo-deepseek` | `deepseek/deepseek-v4-flash-0731` | **very cheap** | fast scoped implementation against a pinned design |
 | `velo-haiku` | `anthropic/claude-haiku-5.5` | **cheap** ($0.10/M in, $0.50/M out) | the DeepSeek-shaped job on the Claude leg — scoped implementation when Anthropic is the preferred family |
 | `velo-glm` | `z-ai/glm-5.3-flash` | **pricier, good value** | multi-step reasoning, per-case classification judgement |
