@@ -6,7 +6,7 @@ REPO="$(cd "$HERE/.." && pwd)"
 R="$REPO"   # code under test; `prove` points it at a mutated copy
 FIX="$HERE/fixtures/velo-task"
 umask 022   # the launch's own `umask 077` must be what makes the daemon's files private
-unset VELO_TASK_HOME VELO_TASK_PORT CLAUDE_SESSION_ID
+unset VELO_TASK_HOME VELO_TASK_PORT CLAUDE_SESSION_ID CLAUDE_CODE_SESSION_ID
 # Test-mode timeouts (stubs answer at once; a broken run is bounded): see test-timeouts.sh.
 . "$HERE/test-timeouts.sh"
 REAL_HOME="$HOME"

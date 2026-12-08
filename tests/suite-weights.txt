@@ -22,6 +22,7 @@
 32 test_merge_aggregate.sh
 31 test_brief_sweep.sh
 23 test_zg_hidden.sh
+1 test_session_id_env.sh
 17 test_gate_finish.sh
 17 test_velo_task_bash32.sh
 16 test_gate_comments.sh
@@ -39,6 +40,8 @@
 3 test_runner_path.sh
 2 test_brief_fields.sh
 2 test_context_compaction.py
+1 test_tool_result_log.py
+1 test_llm_bench_auth.py
 2 test_dispatch_wait.sh
 2 test_oai_backend.sh
 2 test_spec_review_lint.sh

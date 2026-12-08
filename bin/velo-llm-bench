@@ -72,7 +72,10 @@ def one(args, meta, prompt, case, max_tokens=1024):
             "stream": True,
             "stream_options": {"include_usage": True}, **json.loads(args.extra)}
     req = urllib.request.Request(args.base_url.rstrip("/") + "/chat/completions",
-                                 json.dumps(body).encode(), {"Content-Type": "application/json"})
+                                 json.dumps(body).encode(),
+                                 {"Content-Type": "application/json",
+                                  # llama-server may demand a key; the runner's own placeholder is always accepted.
+                                  "Authorization": "Bearer " + (os.environ.get("LM_STUDIO_API_KEY") or "lm-studio")})
     t0 = time.time(); ttft = None; usage = None; chunks = 0; timings = None
     with urllib.request.urlopen(req, timeout=1800) as r:
         for raw in r:

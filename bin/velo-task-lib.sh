@@ -302,7 +302,10 @@ check_arg() {  # <kind> <value>: matched against the whole value
   esac
   [[ "$2" =~ $re ]] || die 2 "invalid $1 '$2': must match $re"
 }
-session_id() {  # $CLAUDE_SESSION_ID, else the token this state dir keeps (made on first use; a script cannot tell shells apart, so every shell without an id shares it)
+# Claude Code exports its session id as CLAUDE_CODE_SESSION_ID. Without this, every session fell back to the one token the state dir keeps,
+# so any session's job blocked every other session's Stop guard.
+[ -n "${CLAUDE_SESSION_ID:-}" ] || [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || export CLAUDE_SESSION_ID="$CLAUDE_CODE_SESSION_ID"
+session_id() {  # $CLAUDE_SESSION_ID (or Claude Code's CLAUDE_CODE_SESSION_ID), else the token this state dir keeps (made on first use; a script cannot tell shells apart, so every shell without an id shares it)
   local s="${CLAUDE_SESSION_ID:-}"
   if [ -z "$s" ]; then
     if [ ! -f "$SESSION_FILE" ]; then

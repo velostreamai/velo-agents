@@ -143,17 +143,31 @@ PROVIDER_ORDER = {
 }
 
 
+SECRET_VALUE_RE = re.compile(r"(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}"
+                             r"|AKIA[0-9A-Z]{12,}|xox[abpsr]-[A-Za-z0-9-]{10,})")
+
+
+def summarise_tool_result(body: str, limit: int = 200) -> str:
+    """The head of a tool's result, safe to keep: secrets redacted, whitespace collapsed to one line.
+    The log records `result_len` alone, so an empty search and a 40 KB file read look the same."""
+    head = SECRET_VALUE_RE.sub("[redacted]", body.strip())
+    head = " ".join(head.split())
+    return head[:limit] + (f"…[+{len(head) - limit} chars]" if len(head) > limit else "")
+
+
+def tool_events_path(log_file: str | None) -> str | None:
+    """Where gate events (a refused grep, a missing zg) are appended: beside the run log, so one run keeps one trail."""
+    return f"{log_file}.events" if log_file else None
+
+
 def summarise_tool_input(raw) -> str:
     """One line of arguments, safe to keep. Mirrors velostream#2074 exactly.
 
     Bulk content elided with its size, identifying params kept, secrets redacted,
     newlines escaped so one event stays one line.
     """
-    import re
     ELIDE = {"content", "new_string", "old_string", "text"}
     SECRET_KEY = ("key", "token", "secret", "password", "passwd", "auth", "credential")
-    SECRET_VAL = re.compile(r"(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}"
-                            r"|AKIA[0-9A-Z]{12,}|xox[abpsr]-[A-Za-z0-9-]{10,})")
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
@@ -169,7 +183,7 @@ def summarise_tool_input(raw) -> str:
         if any(s in low for s in SECRET_KEY):
             parts.append(f"{k}=[redacted]"); continue
         r = v if isinstance(v, str) else repr(v)
-        r = SECRET_VAL.sub("[redacted]", r).replace("\n", "\\n").replace("\r", "")
+        r = SECRET_VALUE_RE.sub("[redacted]", r).replace("\n", "\\n").replace("\r", "")
         if len(r) > 160:
             r = r[:160] + f"…[+{len(r)-160} chars]"
         parts.append(f'{k}="{r}"' if isinstance(v, str) else f"{k}={r}")
@@ -494,7 +508,8 @@ class Hooks(RunHooks):
         # the error rate, which is what an audit is looking for, is invisible.
         bad = body.startswith(("Error", "Search failed")) or "failed (exit" in body[:60]
         self.log.emit(f"[{self.label}] tool completed name={getattr(tool,'name','unknown')} "
-                      f"outcome={'error' if bad else 'ok'} result_len={len(body)}")
+                      f"outcome={'error' if bad else 'ok'} result_len={len(body)} "
+                      f"head={summarise_tool_result(body)!r}")
 
 
 def worktree_state(cwd: str) -> str | None:
@@ -773,6 +788,9 @@ async def main() -> int:
     a = ap.parse_args()
 
     log = Logger(a.log_file)
+    events = tool_events_path(a.log_file)
+    if events:
+        os.environ.setdefault("VELO_TOOL_EVENTS", events)
     T.set_cwd(a.cwd)
     T.DEFAULT_BASH_TIMEOUT_S = max(1, a.bash_timeout_ms // 1000)
     policy = pathlib.Path(a.policy).read_text(encoding="utf-8")

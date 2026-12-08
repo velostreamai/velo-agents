@@ -45,6 +45,7 @@ echo "ARGS: $*"
 echo "ENV_BUDGET: ${LLAMA_ARG_THINK_BUDGET:-unset}"
 echo "ENV_MESSAGE: ${LLAMA_ARG_THINK_BUDGET_MESSAGE:-unset}"
 echo "ENV_EFFORT: ${LLAMA_ARG_REASONING_EFFORT:-unset}"
+echo "ENV_KEY: ${LLAMA_API_KEY:-unset}"
 EOF
 chmod +x "$SERVER"
 touch "$GDIR/$SHARD"
@@ -69,6 +70,11 @@ has "cap message asks for the next ACTION" "emit your next tool call now" "$OUT"
 check "cap message does not ask for a final answer" "$(grep -ciE 'best answer' <<<"$OUT")" "0"
 has "reasoning effort low exported" "ENV_EFFORT: low" "$OUT"
 has "prometheus metrics endpoint"     "--metrics" "$OUT"
+has "no key file: no API key demanded" "ENV_KEY: unset" "$OUT"
+printf 'phone-secret\n' > "$T/llama-phone-key"
+OUT=$(run)
+has "key file: runner key and phone key both accepted" "ENV_KEY: lm-studio,phone-secret" "$OUT"
+rm "$T/llama-phone-key"
 
 echo "a reasoning effort the template does not accept is refused"
 # `medium` was Flash-Next's; the Qwen4 template rejects it, as it does `max`.
