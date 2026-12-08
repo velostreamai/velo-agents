@@ -65,6 +65,53 @@ break first: never hand-roll a worker launch (`velo-dispatch` is the only door),
 It does not choose the design: a ticket with an open design question is refused (`needs-design`). It does not replace the person who
 approves a merge on a risky change. It is built around Velostream's workflow; `VELO_REPO` points it at another repository.
 
+### Roles
+| role | who | decides | never does |
+|---|---|---|---|
+| **Orchestrator** | a Claude or Codex session (or you) | scope, design, which worker, whether to escalate | write the code, or trust a worker's report |
+| **Worker** | the model named by the issue's `worker:*` label | how to implement a pinned design | choose between design options, delete a test, swallow an error |
+| **Reviewers** | Codex (code-review), the free tier (check-code), `velo-local` (check-spec) | pass or block a PR, per gate | review a commit they were not run against |
+| **Supervisor** | `velo-orchestrd` (no LLM) | nothing: it detects, posts, merges what is already gated, escalates the rest | make a judgement call |
+| **Person** | you | design decisions, risky merges, who may sign a waiver | |
+
+### When a stage fails
+- **A worker stops part-way** (a STOP condition, a timeout, a killed session): `velo-dispatch <issue> brief.md --resume` keeps the tree, the
+  branch and the commits and refuses rather than repairs. See [Resuming a run that stopped](#resuming-a-run-that-stopped--resume).
+- **A re-dispatch after a failure** reads the issue's record first and refuses the same or a lower tier after a non-landed outcome (tier order
+  `local < deepseek < haiku < glm < codex`); `--same-tier '<reason>'` repeats a tier on purpose and the reason is logged. See
+  [Re-dispatching](#7-re-dispatching--the-record-now-decides-whether-you-may).
+- **A gate leg did not run** is never a pass; skipping one is a recorded waiver naming who approved it. **A gate stamped at an old sha** blocks
+  `velo-merge` until the gates run again at the current head.
+
+### What it measures
+Every dispatch appends one record to `<issue>.result.jsonl` when its worker exits, crashes and timeouts included: outcome, worker, turns,
+wall clock, commits, cost (`null` unless the price was real). `velo-status <issue>` renders them, and the re-dispatch guard reads them back.
+See [what a run actually cost](#6-read-what-the-run-actually-cost--issueresultjsonl). A complete worked ticket is
+[`.agents/tasks/1898.json`](#worked-example--agentstasks1898json).
+
+### What you can rely on
+1. A gate result is only valid for the commit it ran against.
+2. A planned gate leg that did not run is never counted as a pass.
+3. A result is verified from `git` and the tests, never from the worker's own report.
+4. Records are appended, never overwritten, so a failed attempt stays visible.
+5. A raw worker launch (`nohup`, `codex exec`) is denied by a hook in a Claude session, so launches go through `velo-dispatch` and pass the same checks.
+
+### How it compares to other software factories
+"Software factory" is now a common label for AI-driven delivery pipelines, used for everything from Factory's maturity ladder to the
+no-human-code end of the spectrum, so this is a positioning against their public descriptions, not a benchmark.
+
+| | what it is | where velo-agents differs |
+|---|---|---|
+| **StrongDM's "dark factory"** ([overview](https://simonwillison.net/2026/Feb/7/software-factory)) | agents write, test and ship with no human code review, judged by scenario tests | velo-agents keeps a person at design and risky-merge decisions, and merge needs real CI green. Its reviewers are also LLMs, so the circularity critique ([Stanford Law](https://law.stanford.edu/2026/02/08/built-by-agents-tested-by-agents-trusted-by-whom/)) applies to the gates, which is why merge also needs CI and Codex, not the free reviewer, is the gating leg |
+| **OpenAI Symphony** ([announcement](https://openai.com/index/open-source-codex-orchestration-symphony)) | an orchestration spec that turns Linear issues into per-issue agent workspaces and restarts agents that stall | the closest in shape: issue → isolated workspace → agent. velo-agents routes by GitHub label across several cheaper models with an escalation guard, and adds the sha-stamped gate and merge refusal. Symphony is a spec over Codex; this is a concrete, repo-specific toolset |
+| **Factory.ai** ([software factory](https://factory.ai/news/software-factory)) | a hosted platform whose pitch is autonomy that matures gradually, per organisation | velo-agents is self-hosted and cost-routed (free local first), and does not claim end-to-end autonomy |
+| **OpenHands and similar agent platforms** ([survey](https://www.openhands.dev/blog/best-coding-agents)) | a platform layer around coding agents | those run the agent; velo-agents mostly governs it: dispatch checks, gates, merge conditions, records |
+
+Typical of the conservative design most published factories settle on ([overview](https://www.sonarsource.com/resources/library/what-is-an-agentic-software-factory/)):
+work from a queue, isolated workspaces, automatic verification, a human at an explicit merge gate. That is where this sits.
+**Where it is weaker:** it is built for one repository's workflow on macOS and GitHub (launchd, `gh`), it has no scenario or holdout testing, and
+one operator runs it, so scale beyond that is untested.
+
 ---
 
 ## Layout
