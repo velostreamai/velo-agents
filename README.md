@@ -147,6 +147,32 @@ A worker is a loop of tool calls, so the factory steers the loop through the too
   executes nothing).
 - **Verification is by tool too.** The worker's result is judged from `git`, `cargo check` and the tests, not from what it says it did.
 
+### Context management and the runner
+`bin/velo-openai-agents-runner.py` is the one runner that turns a brief into a tool-call loop on the openai-agents SDK. Context is the scarce
+resource: the whole conversation is replayed on every turn, so each turn costs more than the last, and on the local model a changing prefix
+also defeats the server's prompt cache. The runner manages it in six ways.
+1. **Fixed prompt order.** The registered-tool contract goes first, then the policy (`velo-impl.md`), then the brief, the site digest and a
+   TURN BUDGET block. Position mattered: the same contract appended after the policy left `ast_grep` and `zg_query` at zero calls in a live run.
+2. **Compaction of old tool output.** Once the tool outputs in context pass 90,000 characters (about 26K tokens), the oldest are replaced by a
+   one-line stub until 50,000 remain; the latest six are never touched. A stubbed output stays stubbed. That is deliberate: a sliding window
+   changes the prefix every turn, misses the prompt cache and costs more than it saves, so it steps instead. Only tool outputs are stubbed;
+   nothing summarises the conversation.
+3. **Read discipline in the prompt.** Locate with `zg` and `ast-grep`, not `sed -n 'A,Bp'` slices; read a file wide in one call; batch
+   independent reads into one turn; use the site digest rather than re-reading what it shows.
+4. **A visible turn budget.** The worker is told its turn count, to deliver by turn N-4, to stop starting new work at 70%, and to commit after
+   every logical step. A model with output headroom for reasoning is given a generous per-model `max_tokens` (65,536 by default), because
+   under-budgeting does not degrade a run, it kills it after arbitrary spend. A cost ceiling (`--max-budget-usd`) stops a run that has spent it.
+5. **Recovery from a turn that ends wrongly.** An empty final turn (no text, no tool call) is not a finish: it is nudged back up to 3 times,
+   then fails loudly. A written reply that did nothing, with the worktree byte-for-byte unchanged since the run began, is nudged up to 3 times
+   too, with `STOP: <reason>` as the way to admit being blocked. Read-only runs, runs that edited or committed, and a declared STOP are accepted.
+   Transient provider errors are retried with capped exponential backoff and `Retry-After`, and anything else surfaces unchanged.
+6. **Salvage on failure.** A run that dies (timeout, turn cap, budget, error) gets a checkpoint commit of its uncommitted work, never for a
+   read-only task, plus a transcript dump. Two runs once lost everything to a wall-clock timeout; asking the model to commit is a request,
+   and salvage is enforcement.
+
+Every tool call is logged with its arguments and outcome; a call emitted as plain text instead of a real tool call is counted as a leaked tool
+call and reported in the run totals, because it executes nothing.
+
 ### How it compares to other software factories
 "Software factory" is now a common label for AI-driven delivery pipelines, used for everything from Factory's maturity ladder to the
 no-human-code end of the spectrum, so this is a positioning against their public descriptions, not a benchmark.
