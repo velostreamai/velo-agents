@@ -241,6 +241,8 @@ suite test_empty_final_retry.py python3 "$HERE/test_empty_final_retry.py"
 OAI_PY="${VELO_OAI_PY:-$HOME/.venvs/velo-openai-agents/bin/python}"
 [[ -x "$OAI_PY" ]] || OAI_PY=python3
 suite test_context_compaction.py "$OAI_PY" "$HERE/test_context_compaction.py"
+suite test_tool_result_log.py "$OAI_PY" "$HERE/test_tool_result_log.py"
+suite test_llm_bench_auth.py python3 "$HERE/test_llm_bench_auth.py"
 echo
 echo "── record writing ─────────────────────────────────────"
 suite test_record.sh bash "$HERE/test_record.sh"

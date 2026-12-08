@@ -40,6 +40,8 @@
 3 test_runner_path.sh
 2 test_brief_fields.sh
 2 test_context_compaction.py
+1 test_tool_result_log.py
+1 test_llm_bench_auth.py
 2 test_dispatch_wait.sh
 2 test_oai_backend.sh
 2 test_spec_review_lint.sh
