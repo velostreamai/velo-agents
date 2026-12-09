@@ -268,10 +268,40 @@ A model on a new transport (another CLI, a different protocol) needs a new launc
 - A real smoke run: dispatch a small read-only brief to the new route, then read the log. Look for `tool start` and `tool completed` lines,
   `leaked_tool_calls=0` in the TOTALS line, and a `velo-record` outcome. A model that emits tool calls as plain text runs nothing and still
   reports success, so check the leaked-call count and `git log`, not the model's own summary.
-- For a local model, `velo-llm-bench <base_url> <model> <label>` gives a same-prompt speed number (median of three runs, seed fixed).
+- For a local model, `velo-llm-bench <base_url> <model> <label>` gives a same-prompt speed number (cold run discarded, median of the warm runs; see [Benchmarking models](#benchmarking-models--the-method)).
 - A/B on the same brief with `--same-tier 'model evaluation'` and compare the rows in `velo-status <issue>`: outcome, turns, wall clock, cost.
 - In the repo: `tests/test_routing.sh` (label and spec routing), `tests/test_gate_routing.sh` (one definition of the gate routing),
   `tests/test_oai_backend.sh` (a run is observable) and `tests/test_worker_env.py`. Add a case to `test_routing.sh` for the new route.
+
+### Benchmarking models — the method
+Three measurements, each answering a different question. Speed does not decide which model a route runs; a task result does.
+
+**1. Speed of a local model — `velo-llm-bench <base_url> <model> <label>`**
+- **One pinned prompt.** Every model reads the same text: the files under `src/velostream/sql/execution` as of a pinned commit (`--prompt-commit`,
+  default `59938664e`, 39,273 tokens), taken with `git show` so the prompt does not move when the code does. A short prompt runs first, then the long one.
+- **Cold, then warm.** Run 0 is cold (an empty prompt cache) and is not counted. The median of runs 1 and later is reported as prefill tok/s
+  (reading) and decode tok/s (writing).
+- **Sampling.** Temperature 1.0, top-p 0.95, top_k 20, at most 1,024 output tokens.
+- **Two limits.** Not every server honours seed 0, so a decode number is not bit-repeatable. Servers with MTP speculative decoding decode faster or
+  slower depending on the text generated, so compare decode only on the same prompt.
+- **What is recorded.** One line per run in `bench/local-models/results/*.jsonl`: date, machine, `prompt_commit`, seed, the numbers, and resident memory
+  (from the server log, or `ps`). **Only compare lines with the same `prompt_commit` and the same machine.** Method and the current table:
+  [`bench/local-models/README.md`](bench/local-models/README.md).
+- **Open gap.** The Qwen4 numbers quoted elsewhere come from the server's live `/metrics`, not this bench. `llama-server` has not been re-run on the pinned prompt.
+
+**2. Quality of a model on real work — a task A/B**
+- Dispatch the same brief to each model with `--same-tier 'model evaluation'` and, for a model on the same route, `VELO_LOCAL_MODEL` or
+  `VELO_MODEL_OVERRIDE`. Compare the rows in `velo-status <issue>`: outcome, turns, wall clock, tokens or cost.
+- **Judge the output, not the report.** Read the verdict, the root-cause line, and whether the red probe fails for the right reason. Speed is
+  secondary: the model chosen for triage was the only one with correct verdicts, not the fastest.
+- The #2235 A/B is the worked example. It is also a small sample (1–2 runs per arm); the larger Qwen4 A/B is an open item on issue #45.
+
+**3. Cost and landed rate of hosted models — `bench/openrouter-models/baseline.py`**
+- Reads the dispatch records and prints, per model, the landed rate and billed cost per run and per landed run (`--since`, `--model`).
+- `--endpoints <model>` prices that model's token mix on every provider. That is modelled, not measured.
+- Agent loops resend the conversation each turn, so cache reads dominate (96% of input tokens over 370 recorded runs). The cache-read price, not
+  the list input price, is the number to compare on.
+- `bench/openrouter-models/replay/` holds per-ticket replay scripts; `results/` holds one row per model per replayed ticket.
 
 ### How it compares to other software factories
 "Software factory" is now a common label for AI-driven delivery pipelines, used for everything from Factory's maturity ladder to the
