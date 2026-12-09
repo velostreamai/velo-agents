@@ -20,12 +20,41 @@ merging is mechanical. Nothing in the flow trusts a self-report.
 ### The flow
 
 ```
- issue ──► brief ──► dispatch ──► worker ──► PR ──► gates ──► merge
- (label)  (spec)    (validate,    (cheap     (CI)   (review,    (only if gated
-                     worktree,     model,           check-code, against the
-                     launch)       policy)          check-spec) CURRENT head)
-                         │             │              │             │
-                         └── record ◄──┴── status ◄───┴── sweep ◄───┘      velo-orchestrd watches all of it
+                                   ORCHESTRATOR  (a Claude or Codex session, or you)
+                                   scopes, pins the design, never writes the code
+                                                    │
+   GitHub issue ── label worker:* ─────────────┐    │ writes
+   needs-design / blocked / triage-needed       ▼    ▼
+   refuse here                          ┌──────────────────┐   refuses: stale anchors, unlinted brief,
+                                        │   velo-dispatch  │   same-or-lower tier after a failed run
+                                        └────────┬─────────┘
+                       worktree off master + zg index + site digest + policy
+                                                 │ routes by label (the label picks the model)
+        ┌──────────┬───────────┬─────────┬───────┴───┬────────────┬─────────────────┐
+        ▼          ▼           ▼         ▼           ▼            ▼                 │
+     worker:    worker:     worker:   worker:     worker:      worker:             │ failed or stopped?
+      free       local      deepseek   haiku        glm         codex              │ escalate one tier,
+   OpenRouter   llama-     OpenRouter OpenRouter  OpenRouter  `codex exec`         │ never the same one
+   free model   server     flash      Claude      GLM flash   (CLI)                │ (record decides)
+        └──────────┴───────────┴────┬────┴───────────┴────────────┘                │
+                                    ▼                                              │
+                       commits on a branch  ──►  PR  ──►  CI           velo-record ◄┘
+                                    │                                  one row per run
+                                    ▼
+        ┌─────────────────────── GATES (reviewer is never the author) ───────────────────────┐
+        │  code-review  Codex        ADVERSARIAL: attacks the claims, briefed with ## ATTACK │  GATING
+        │  check-code   free tier    quality / hot-path / duplication     (or sonnet, opus)  │  advisory unless opted in
+        │  check-spec   velo-local   acceptance bars, one by one                             │
+        │  second-opinion  velo-local   non-blocking leads, never counted as a pass          │
+        └───────────────────────────────────────┬────────────────────────────────────────────┘
+                                                ▼
+                       velo-gate-finish  ──►  label gate:passed  +  `gate: <name> @ <sha>`
+                                                ▼
+                           velo-merge: only if gated against the CURRENT head AND CI green
+                                                ▼
+                                  merged; the issue closes
+
+   velo-orchestrd (no LLM) watches every arrow above; velo-task keeps long jobs alive across sessions
 ```
 
 | stage | what happens | tool |
@@ -172,6 +201,77 @@ also defeats the server's prompt cache. The runner manages it in six ways.
 
 Every tool call is logged with its arguments and outcome; a call emitted as plain text instead of a real tool call is counted as a leaked tool
 call and reported in the run totals, because it executes nothing.
+
+### Which model does what, and how Claude reaches each one
+The orchestrator never calls a model API itself. It runs a command, and the command picks the transport:
+
+| route | model | transport | cost | used for |
+|---|---|---|---|---|
+| `worker:free` | `nvidia/nemotron-3-ultra-550b-a55b:free` (`VELO_FREE_MODEL` swaps it) | `velo-openrouter-agent` → OpenRouter | $0, rate-limited | scoped, low-risk work; escalates to deepseek |
+| `worker:local` | the model named in `bin/velo-local.conf` (Qwen4-35B-A3B) | the same runner → `llama-server` on `127.0.0.1:8091` | free | triage, audits, check-spec, second opinions |
+| `worker:deepseek` | `deepseek/deepseek-v4.1-flash` | the same runner → OpenRouter | very cheap | fast scoped implementation against a pinned design |
+| `worker:haiku` | `anthropic/claude-haiku-5.5` | the same runner → OpenRouter | cheap | the deepseek-shaped job, on Anthropic's model |
+| `worker:glm` | `z-ai/glm-5.3-flash` | the same runner → OpenRouter | pricier | multi-step reasoning, per-case judgement |
+| `worker:codex` | whatever `~/.codex/config.toml` names | `codex exec` (CLI) | most expensive | work where a wrong answer costs more than the run |
+
+Four transports, so four ways Claude "calls" a model:
+1. **A detached worker process (the usual).** The session runs `velo-dispatch <issue> brief.md --wait` in the background. The script resolves
+   the label to a model id and launches `velo-openrouter-agent` (the openai-agents runner) against OpenRouter or the local server. A hook denies
+   the call without `--wait`, so a finished dispatch cannot go unnoticed.
+2. **The Codex CLI.** `worker:codex` runs `codex exec`, and the code-review gate runs `codex review`; both are launched by the scripts.
+3. **A native Claude subagent.** The session can run a worker or a reviewer in process with the Agent tool and a `model` (`velo-native` records haiku and sonnet workers).
+   `velo-native` records it so `velo-status` can show it. The `check-code --check-code-by sonnet` route works this way.
+4. **`claude -p`.** The opt-in `check-code --check-code-by opus` route runs `claude -p --model opus --effort high`, read-only.
+
+Each worker has a skill in `skills/velo-*/SKILL.md`; it tells the session when to choose that worker and how to invoke it.
+
+### Adversarial checks
+Every stage assumes the author is wrong until something independent says otherwise.
+- **The reviewer is never the author.** A worker's own report is not evidence. The gating review is Codex, a different model family from the
+  usual workers. On #1988 it found two P1 defects that two local gates had approved.
+- **The attack is specific.** `velo-pr-gate` fills in everything invariant in the Codex brief and leaves `## ATTACK` blank; it refuses to
+  dispatch while that is a placeholder. A fixed checklist produces a generic review. Every real finding came from a specific question
+  ("is this arm a NEW silent loss?", "can this fix make detection WORSE?").
+- **Re-reviews cover the delta.** The range is computed from the last gate sha, and an empty range is refused, because an empty diff comes back
+  `approve`: a vacuous green tick.
+- **A second opinion is a lead, not a pass.** The local `second-opinion` review is non-blocking and stamped so it can never be mistaken
+  for a completed review.
+- **The free reviewer cannot gate.** `check-code` on the free tier is recorded as advisory; Codex and CI gate, which keeps an LLM from
+  being the only judge of LLM-written code.
+- **Findings are challenged on the thread.** A finding that turns out wrong gets a correction on the PR, not in chat.
+- **Tests are proved to fail.** `MUTATION-PROOF` cases remove the behaviour under test and require the suite to go red; a test that stays
+  green with the behaviour removed does not pin it.
+
+### Switching, adding and testing a model
+**Switch (no code change)**
+- Per ticket: `gh issue edit N --remove-label worker:deepseek --add-label worker:glm`, and set `worker` in `.agents/tasks/N.json` to match;
+  the label wins over the spec. Repeating a tier after a failed run needs `--same-tier '<reason>'`.
+- Another model on the same route, for an A/B: `VELO_MODEL_OVERRIDE=<openrouter id>` (deepseek, haiku, glm, free), `VELO_LOCAL_MODEL=<id>` (local),
+  `VELO_FREE_MODEL` (free).
+- Which backend serves `worker:local`: `velo-local use llama|lmstudio|sushi`; the model itself is in `bin/velo-local.conf`.
+- The reviewer for a gate: `velo-pr-gate <pr> scope.md --check-code-by free|sonnet|opus|deepseek|haiku|glm` (or `VELO_CHECK_CODE`).
+
+**Add a model on an existing transport** (anything OpenRouter serves), as a new route `worker:<name>`:
+1. `bin/velo-dispatch`: add the route to the `case "$ROUTE"` identity table (`NAME`, `LOGTAG`), a launch arm with
+   `MODEL_ID="${VELO_MODEL_OVERRIDE:-<model id>}"` and a `velo-openrouter-agent --model "$MODEL_ID"` command, the `TIER_RANK` entry and the
+   `NEXT_TIER` escalation step, and the line in the "no worker label" message.
+2. `bin/velo-openai-agents-runner.py`: give the model an output budget if the default (65,536 tokens) is wrong for it, and a provider order if it
+   needs one. Reasoning models need generous budgets; under-budgeting kills a run.
+3. `skills/velo-<name>/SKILL.md`: when to pick it and how it is invoked.
+4. If it should run `check-code`, add it to `velo-pr-gate`'s routes; a test fails if the model pinned there and in `velo-dispatch` drift.
+5. This README: the workers table and the table above.
+
+A model on a new transport (another CLI, a different protocol) needs a new launch arm and, if it should be gated, a new reviewer route.
+
+**Test it**
+- `velo-dispatch <issue> brief.md --dry-run` runs every check and launches nothing.
+- A real smoke run: dispatch a small read-only brief to the new route, then read the log. Look for `tool start` and `tool completed` lines,
+  `leaked_tool_calls=0` in the TOTALS line, and a `velo-record` outcome. A model that emits tool calls as plain text runs nothing and still
+  reports success, so check the leaked-call count and `git log`, not the model's own summary.
+- For a local model, `velo-llm-bench <base_url> <model> <label>` gives a same-prompt speed number (median of three runs, seed fixed).
+- A/B on the same brief with `--same-tier 'model evaluation'` and compare the rows in `velo-status <issue>`: outcome, turns, wall clock, cost.
+- In the repo: `tests/test_routing.sh` (label and spec routing), `tests/test_gate_routing.sh` (one definition of the gate routing),
+  `tests/test_oai_backend.sh` (a run is observable) and `tests/test_worker_env.py`. Add a case to `test_routing.sh` for the new route.
 
 ### How it compares to other software factories
 "Software factory" is now a common label for AI-driven delivery pipelines, used for everything from Factory's maturity ladder to the
@@ -848,7 +948,7 @@ The server runs one request at a time, so phone chats queue behind worker jobs. 
 | skill | model | cost | pick it for |
 |---|---|---|---|
 | `velo-local` | `qwen4-35b-a3b-ud` (llama.cpp `llama-server`, MTP speculative decoding, 262K ctx, reasoning effort `low`) | **free** | triage, investigation, check-spec, second-opinion review; latency-insensitive only (#2235) |
-| `velo-deepseek` | `deepseek/deepseek-v4-flash-0731` | **very cheap** | fast scoped implementation against a pinned design |
+| `velo-deepseek` | `deepseek/deepseek-v4.1-flash` | **very cheap** | fast scoped implementation against a pinned design |
 | `velo-haiku` | `anthropic/claude-haiku-5.5` | **cheap** ($0.10/M in, $0.50/M out) | the DeepSeek-shaped job on the Claude leg — scoped implementation when Anthropic is the preferred family |
 | `velo-glm` | `z-ai/glm-5.3-flash` | **pricier, good value** | multi-step reasoning, per-case classification judgement |
 | `worker:codex` | `codex exec` (CLI) | **most expensive** | architecture-weight work — anything where a WRONG answer costs more than the run |
