@@ -87,6 +87,7 @@ velo-gate-run 1902 scope.md                        # one gate round (run in the 
 velo-gate-finish 1902 <sha> --pass ...             # post the reports, record the verdict
 velo-merge 1902                                    # only if gated against the current head
 ```
+A step-by-step run of one issue, with captured output, is in [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md).
 Each step is explained in [Usage](#usage) and [Reviewing the result](#reviewing-the-result). The hard rules are the ones a worker would
 break first: never hand-roll a worker launch (`velo-dispatch` is the only door), never merge by hand, and verify a result from `git`.
 
