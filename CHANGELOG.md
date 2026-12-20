@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Changed — the scope-copy race proof prints what its last attempt did when no try raced red
+
+**Prevents:** a third unexplained red `main` on the same proof (ubuntu 1/4, 2026-12-20: five tries, ~30s each, none red) with nothing to read. The barrier directory and both rounds' output are now on stderr when the mutant never went red; the real script is still required to be green.
+
 ### Added — a `bench` gate leg: a hot-path PR cannot pass without bench evidence in its body
 
 **Prevents:** a hot-path regression reaching `main` because only a human thought to measure it (#3311: a per-row SUM screen cost +13.9% and was caught by eye). `velo-gate --plan` now lists `bench` whenever the diff touches `src/velostream/sql/execution/` or `src/velostream/datasource/`, and `--pass` refuses until the PR body has a `## Bench` section with a table holding a row for 10 and for 100 rows-per-record and an `instructions` column, naming whichever item is missing. The leg is not dispatched to a model. The only way past is the existing `velo-gate-finish --waive bench='<reason>' --approved-by '<who>'`. Other PRs and docs-only PRs are unaffected. `velo-pr-gate --plan` lists the leg. `tests/test_gate_bench_leg.sh` pins it (9 mutation proofs).
