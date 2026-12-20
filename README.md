@@ -336,7 +336,7 @@ one operator runs it, so scale beyond that is untested.
     velo-pr-gate                   run every gate a PR needs, each on the right model
     velo-gate                      record/inspect a PR's gate state (a LABEL, not memory)
     velo-gate-post                 post a reviewer's report on its behalf
-    velo-gate-run                  one gate round: plan, brief, ATTACK fill, dispatch, wait, Codex verdict
+    velo-gate-run                  one gate round: plan, brief, ATTACK fill, dispatch, wait, Codex verdict; TERM, INT, HUP stop its gate processes
     velo-root-tests                root tests/*.rs targets a PR's change can break; velo-gate-run runs them before a round and refuses it on a failure
     velo-gate-finish               post a round's reports at the gated sha, then record the verdict
     velo-gate-sweep                one compact view of every gating PR — sweep it instead of reading each gate's files
@@ -386,7 +386,7 @@ one operator runs it, so scale beyond that is untested.
     test_gate_routing.sh            the routing table: one definition, three readers
     test_gate_check_code_mode.sh   the check-code route: free default, sonnet/opus opt-in, stale state cleared
     test_gate_substitution.sh      a substituted check-code reviewer is declared on the comment and the label
-    test_gate_run.sh               velo-gate-run: ATTACK fill under the exhaustive-review preamble, last-marker verdict, retry, --brief-only, one e2e round
+    test_gate_run.sh               velo-gate-run: ATTACK fill under the exhaustive-review preamble, last-marker verdict, retry, --brief-only, signals (TERM, INT, HUP), one e2e round
     test_root_tests.sh             velo-root-tests and the velo-gate-run hook: the targets selected, the refusal, the skip, the worktree they run in (mutation-proofed)
     test_gate_finish.sh            velo-gate-finish: post order, gated sha, idempotence, retry, no label over a missing report
     test_gate_sweep.sh             velo-gate-sweep: STALE flag, last-block verdict, per-leg caps, no-gate / gh-failure handling
@@ -1701,8 +1701,20 @@ It replaces the hand-run sequence, each step of which went wrong in some round:
    wrapper. If it cannot be made, the leg is skipped with a warning and never falls back
    to the PR worktree; `VELO_SECOND_OPINION=0` skips it entirely.
 
-Before step 4 the round runs the root test targets: `velo-root-tests` on the PR's worktree, against the base the review diffs. `./run-commit.sh --fast` runs the lib and unit tests and `--test mod`, not the root `tests/*.rs` targets, so a PR can pass every gate and fail CI on one (PR 3317). `velo-root-tests` runs, one at a time, each root target that mentions a name this PR's `src/` changes touch (the stem of a changed file, or a fn, struct or enum the diff adds or removes) and each root target the PR itself changed. **A failure, or a check that cannot run, refuses the round before anything is launched.** `VELO_SKIP_ROOT_TESTS=1` skips the check, and the output says it was skipped. `velo-root-tests --list <worktree>` prints the selection and runs nothing.
+**A signal stops the round.** `TERM` (a cancel), `INT` (Ctrl-C) and `HUP` (a closed session)
+stop this round's gate processes and exit `143`, `130` or `129`. They are: this wrapper's own
+children; every runner recorded in `review.log.pid`, `code.log.pid` and `spec.log.pid` whose
+command line is a gate runner, each with its children (`sh -c "… codex review …"` forks Codex,
+so a TERM to the `sh` alone leaves Codex running); and the lock holder, when it is this PR's
+`velo-pr-gate`, after which the lock is removed. A pid that is not a gate runner is left alone
+and named in the output, and so is a lock held by anything else. The second opinion is reaped
+by the EXIT trap, as on any exit. Each target gets TERM, then KILL after `VELO_GATE_STOP_GRACE`
+seconds (default 5). A signal that arrives during the plan or brief step, or during the Codex
+wait, is acted on when that step returns. **Known gap:** `velo-task cancel` stops the Vanth job,
+which is `velo-pr-gate` and has no signal handler, so it does not reach this wrapper, and the
+runners that job launched keep running.
 
+Before step 4 the round runs the root test targets: `velo-root-tests` on the PR's worktree, against the base the review diffs. `./run-commit.sh --fast` runs the lib and unit tests and `--test mod`, not the root `tests/*.rs` targets, so a PR can pass every gate and fail CI on one (PR 3317). `velo-root-tests` runs, one at a time, each root target that mentions a name this PR's `src/` changes touch (the stem of a changed file, or a fn, struct or enum the diff adds or removes) and each root target the PR itself changed. **A failure, or a check that cannot run, refuses the round before anything is launched.** `VELO_SKIP_ROOT_TESTS=1` skips the check, and the output says it was skipped. `velo-root-tests --list <worktree>` prints the selection and runs nothing.
 In step 3 the ATTACK always opens with `rules/gate-attack-preamble.md`, the one-round
 exhaustive-review rules: finish every item, build the matrix before judging, diff every new parser
 against the route's own, sweep the sibling sites, report everything in one pass. The script adds

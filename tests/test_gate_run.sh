@@ -69,9 +69,10 @@ HARNESS_FAILED="$TMPD/harness-failed"
 # per run). Kill each match's children first, then the match.
 cleanup() {
   local p
-  for p in $(pgrep -f "$TMPD/"); do pkill -P "$p"; kill "$p"; done 2>/dev/null
+  # KILL, not TERM: a fake that traps or ignores TERM (the signal scenarios' do) must not outlive the suite.
+  for p in $(pgrep -f "$TMPD/"); do pkill -KILL -P "$p"; kill -KILL "$p"; done 2>/dev/null
   for p in $(cat "$TMPD/second.children" 2>/dev/null); do
-    [[ $(ps -o command= -p "$p" 2>/dev/null) == sleep* ]] && kill "$p" 2>/dev/null
+    [[ $(ps -o command= -p "$p" 2>/dev/null) == sleep* ]] && kill -KILL "$p" 2>/dev/null
   done
   rm -rf "$TMPD"
 }
@@ -217,6 +218,20 @@ BRIEF
       if [[ -f "$STUB_DIR/haiku" ]]; then printf 'haiku\n' > "$GD/check-code.by"
       else printf 'deepseek\n' > "$GD/check-code.by"; fi
     fi
+    # The signal scenarios' round (cancel safety). hold.lock makes THIS process the lock holder, as the real
+    # velo-pr-gate is: it takes <GD>/.lock with its own pid. hold.lockpid and hold.unrelated name pids the
+    # scenario started, to test a lock or a pid file that is not this round's. hold.codexpid names a runner
+    # the scenario started. hold.ready says the round is up; then the round waits, as the real gate does.
+    if [[ -f "$STUB_DIR/hold" ]]; then
+      echo "$$" > "$STUB_DIR/hold.pid"
+      if [[ -f "$STUB_DIR/hold.lock" ]]; then mkdir -p "$GD/.lock"; printf '%s\n' "$$" > "$GD/.lock/pid"; fi
+      if [[ -f "$STUB_DIR/hold.lockpid" ]]; then mkdir -p "$GD/.lock"; cat "$STUB_DIR/hold.lockpid" > "$GD/.lock/pid"; fi
+      if [[ -f "$STUB_DIR/hold.codexpid" ]]; then cat "$STUB_DIR/hold.codexpid" > "$GD/review.log.pid"; fi
+      if [[ -f "$STUB_DIR/hold.unrelated" ]]; then cat "$STUB_DIR/hold.unrelated" > "$GD/review.log.pid"; fi
+      sleep 600 & echo "$!" > "$STUB_DIR/hold.child"; echo "$!" >> "$STUB_DIR/../second.children"
+      : > "$STUB_DIR/hold.ready"
+      wait
+    fi
     case "$(cat "$STUB_DIR/codex.mode" 2>/dev/null || echo finished)" in
       none) ;;
       finished)
@@ -270,10 +285,16 @@ case "$1" in
     # cmd_run's shape: flags and their values, then `--`, then the command.
     while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
     [[ $# -gt 0 ]] && shift
-    "$@"; rc=$?
-    if [[ $rc -eq 0 ]]; then v=ok; else v="failed($rc)"; fi
-    mkdir -p "$TASK_VERDICTS"
-    printf '%s\n' "$v" > "$TASK_VERDICTS/$id"
+    if [[ -n "${TASK_ASYNC:-}" ]]; then
+      # The signal scenarios: the job is still running when the wrapper asks, so the wrapper is in its poll.
+      ( "$@"; rc=$?; if [[ $rc -eq 0 ]]; then v=ok; else v="failed($rc)"; fi
+        mkdir -p "$TASK_VERDICTS"; printf '%s\n' "$v" > "$TASK_VERDICTS/$id" ) >/dev/null 2>&1 &
+    else
+      "$@"; rc=$?
+      if [[ $rc -eq 0 ]]; then v=ok; else v="failed($rc)"; fi
+      mkdir -p "$TASK_VERDICTS"
+      printf '%s\n' "$v" > "$TASK_VERDICTS/$id"
+    fi
     printf '%s\n' "$id"
     ;;
   status)
@@ -1401,6 +1422,225 @@ sc_reap_not_a_runner() {
   kill "$other" 2>/dev/null; wait "$other" 2>/dev/null; return 0
 }
 
+# ── a signal stops the round: TERM, INT, HUP (cancel safety) ─────────────────────
+# The wrapper runs in the background with job control on: a background job of a non-interactive
+# shell has INT ignored, so its INT trap could never be installed. Its gate is the stub round, which
+# holds (hold.* in the stub) until it is signalled.
+sig_live() { local st; st=$(ps -o stat= -p "$1" 2>/dev/null) || return 1; [[ -n "$st" && "$st" != Z* ]]; }   # a zombie has exited
+sig_dead() { [[ -n "$1" ]] && ! sig_live "$1"; }                                  # a named pid that is gone
+SIG_PIDS=""; SIG_PID=""; SIG_RC=""; SIG_RUNNER=""; SIG_CHILD=""; SIG_OTHER=""
+sig_track() { SIG_PIDS="$SIG_PIDS $1"; }
+sig_launch() {   # <poll seconds> <wrapper arguments...>: the wrapper, in the background
+  local poll="$1" had_m=0; shift
+  [[ $- == *m* ]] && had_m=1
+  set -m
+  VELO_GATE_POLL="$poll" TASK_ASYNC=1 VELO_PR_GATE_BIN="$STUB" bash "$RUN_UNDER_TEST" "$@" > "$TMPD/wrapper.out" 2>&1 &
+  SIG_PID=$!
+  [[ $had_m -eq 1 ]] || set +m
+  sig_track "$SIG_PID"
+}
+sig_kill_all() {   # what this scenario started, and the stub round: each process after its children, with KILL (a fake may ignore TERM)
+  local p c
+  for p in $SIG_PIDS $(cat "$STUB_DIR/hold.pid" "$STUB_DIR/hold.child" 2>/dev/null); do
+    for c in $(pgrep -P "$p" 2>/dev/null); do kill -KILL "$c" 2>/dev/null; done
+    kill -KILL "$p" 2>/dev/null
+  done
+  SIG_PIDS=""
+}
+sig_await_ready() {   # until the stub round is up: its gate holds the lock and whatever the scenario stops
+  local n=0
+  while [[ $n -lt 200 && ! -e "$STUB_DIR/hold.ready" ]] && sig_live "$SIG_PID"; do sleep 0.05; n=$((n + 1)); done
+  [[ -e "$STUB_DIR/hold.ready" ]] && return 0
+  SC_FAILS="$SC_FAILS the-round-never-reached-its-gates"
+  printf 'the stub round never reached its gates (wrapper %s)\n' "$(sig_live "$SIG_PID" && echo running || echo exited)" > "$HARNESS_FAILED"
+  return 1
+}
+sig_await_poll() {   # <seconds>: until the wrapper is in its poll, waiting on a sleep of that length
+  local n=0 c
+  while [[ $n -lt 200 ]]; do
+    for c in $(pgrep -P "$SIG_PID" 2>/dev/null); do
+      [[ "$(ps -o command= -p "$c" 2>/dev/null)" == "sleep $1" ]] && return 0
+    done
+    sleep 0.05; n=$((n + 1))
+  done
+  SC_FAILS="$SC_FAILS the-wrapper-never-reached-its-poll"
+  printf 'the wrapper never reached its poll\n' > "$HARNESS_FAILED"
+  return 1
+}
+sig_wait_exit() {   # <seconds>: 0 once the wrapper has exited (its status in SIG_RC); 1 while it still runs
+  local n=0 polls=$(( $1 * 10 ))
+  SIG_RC=""
+  while sig_live "$SIG_PID" && [[ $n -lt $polls ]]; do sleep 0.1; n=$((n + 1)); done
+  sig_live "$SIG_PID" && return 1
+  wait "$SIG_PID"; SIG_RC=$?
+  return 0
+}
+sig_start_codex() {   # [<prefix for the sh>]: Codex's launch as velo-pr-gate makes it (sh -c, pid in review.log.pid)
+  local prefix="$1" n=0
+  rm -f "$STUB_DIR/codex.child"
+  # The sh forks a sleep of its own: that child is what a TERM to the sh alone would leave running. Started
+  # by the scenario, not by the round, so it is no child of the round's lock holder: a runner whose gate is
+  # gone is the case the pid file exists for.
+  nohup sh -c "$prefix sleep 600 & echo \$! > '$STUB_DIR/codex.child'; echo \$! >> '$TMPD/second.children'; wait # codex review" \
+    > "$TMPD/codex.out" 2>&1 &
+  SIG_RUNNER=$!; sig_track "$SIG_RUNNER"
+  printf '%s\n' "$SIG_RUNNER" > "$STUB_DIR/hold.codexpid"
+  while [[ $n -lt 200 && ! -s "$STUB_DIR/codex.child" ]]; do sleep 0.05; n=$((n + 1)); done
+  [[ -s "$STUB_DIR/codex.child" ]] && { SIG_CHILD=$(cat "$STUB_DIR/codex.child"); return 0; }
+  SC_FAILS="$SC_FAILS the-fake-codex-never-started-its-child"
+  printf 'the fake codex never started its child\n' > "$HARNESS_FAILED"
+  return 1
+}
+sig_start_unrelated() {   # <name>: a process that is not a gate runner, named so the suite's cleanup finds it
+  ( exec -a "unrelated-$1 $TMPD" sleep 600 ) >/dev/null 2>&1 &
+  SIG_OTHER=$!; sig_track "$SIG_OTHER"
+}
+sig_exit_case() {   # <signal> <status>: the signal stops a running Codex, and the round exits with <status>
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"
+  sig_start_codex "" || { sig_kill_all; return 0; }
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    sig_live "$SIG_RUNNER";                              sc_check runner-running-before-the-signal $?
+    kill -"$1" "$SIG_PID"
+    sig_wait_exit 10;                                    sc_check exits-within-10s $?
+    [[ "$SIG_RC" == "$2" ]];                             sc_check exits-$2 $?
+    sig_dead "$SIG_RUNNER";                              sc_check runner-stopped $?
+    has "$TMPD/wrapper.out" "$1: stopping";              sc_check says-so $?
+  fi
+  sig_kill_all
+  return 0
+}
+
+sc_signal_term_stops_round() {   # TERM stops the gate that holds the lock, its children too, and the lock goes with it
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"; : > "$STUB_DIR/hold.lock"
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    local holder child
+    holder=$(cat "$GATE_DIR/.lock/pid" 2>/dev/null); child=$(cat "$STUB_DIR/hold.child" 2>/dev/null)
+    sig_live "$holder" && sig_live "$child";             sc_check holder-and-its-child-running-before-the-signal $?
+    kill -TERM "$SIG_PID"
+    sig_wait_exit 10;                                    sc_check exits-within-10s $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
+    sig_dead "$holder";                                  sc_check gate-holder-stopped $?
+    sig_dead "$child";                                   sc_check gate-holder-child-stopped $?
+    [[ ! -e "$GATE_DIR/.lock" ]];                        sc_check lock-removed $?
+    has "$TMPD/wrapper.out" "TERM: stopping";            sc_check says-so $?
+  fi
+  sig_kill_all
+  return 0
+}
+sc_signal_stops_recorded_runner() {   # a pid file names a runner whose gate is gone: TERM stops it, and its child
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"
+  sig_start_codex "" || { sig_kill_all; return 0; }
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    sig_live "$SIG_RUNNER" && sig_live "$SIG_CHILD";     sc_check runner-and-child-running-before-the-signal $?
+    kill -TERM "$SIG_PID"
+    sig_wait_exit 10;                                    sc_check exits-within-10s $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
+    sig_dead "$SIG_RUNNER";                              sc_check runner-stopped $?
+    sig_dead "$SIG_CHILD";                               sc_check runner-child-stopped $?
+  fi
+  sig_kill_all
+  return 0
+}
+sc_signal_unrelated_pid_left_alone() {   # a pid file naming a process that is not a gate runner: left alone, and said so
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"
+  sig_start_unrelated other-process
+  printf '%s\n' "$SIG_OTHER" > "$STUB_DIR/hold.unrelated"
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    sig_live "$SIG_OTHER";                               sc_check unrelated-process-running-before-the-signal $?
+    kill -TERM "$SIG_PID"
+    sig_wait_exit 10;                                    sc_check exits-within-10s $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
+    sig_live "$SIG_OTHER";                               sc_check unrelated-process-left-alone $?
+    has "$TMPD/wrapper.out" "is not a gate runner";      sc_check says-why $?
+  fi
+  sig_kill_all
+  return 0
+}
+sc_signal_lock_of_another_holder_left_alone() {   # a lock held by something that is not this PR's velo-pr-gate: kept, and said so
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"
+  sig_start_unrelated other-holder
+  printf '%s\n' "$SIG_OTHER" > "$STUB_DIR/hold.lockpid"
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    sig_live "$SIG_OTHER";                               sc_check other-holder-running-before-the-signal $?
+    kill -TERM "$SIG_PID"
+    sig_wait_exit 10;                                    sc_check exits-within-10s $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
+    sig_live "$SIG_OTHER";                               sc_check other-holder-left-alone $?
+    [[ -d "$GATE_DIR/.lock" ]];                          sc_check lock-kept $?
+    has "$TMPD/wrapper.out" "is not this PR's velo-pr-gate"; sc_check says-why $?
+  fi
+  sig_kill_all
+  return 0
+}
+sc_signal_int_exits_130() { sig_exit_case INT 130; }
+sc_signal_hup_exits_129() { sig_exit_case HUP 129; }
+sc_signal_second_term_harmless() {   # a runner that ignores TERM is KILLed after the grace; a second TERM changes nothing
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"; : > "$STUB_DIR/hold.lock"
+  sig_start_codex "trap '' TERM;" || { sig_kill_all; return 0; }
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    sig_live "$SIG_RUNNER";                              sc_check runner-running-before-the-signal $?
+    kill -TERM "$SIG_PID"; sleep 0.3; kill -TERM "$SIG_PID" 2>/dev/null
+    sig_wait_exit 15;                                    sc_check exits-within-15s $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143-once $?
+    sig_dead "$SIG_RUNNER";                              sc_check runner-that-ignored-TERM-killed $?
+    sig_dead "$SIG_CHILD";                               sc_check its-child-killed $?
+    [[ ! -e "$GATE_DIR/.lock" ]];                        sc_check lock-removed $?
+  fi
+  sig_kill_all
+  return 0
+}
+sc_signal_exit_trap_reaps_second_opinion() {   # the EXIT trap reaps the second opinion on a signal's exit too
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"
+  echo 600 > "$STUB_DIR/second.secs"
+  sig_launch 0.1 "$TPR" "$SCOPE"
+  if sig_await_ready; then
+    local second child
+    second=$(second_pid); child=$(cat "$STUB_DIR/second.child" 2>/dev/null)
+    sig_live "$second";                                  sc_check second-opinion-running-before-the-signal $?
+    kill -TERM "$SIG_PID"
+    sig_wait_exit 10;                                    sc_check exits-within-10s $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
+    sig_dead "$second";                                  sc_check second-opinion-stopped $?
+    sig_dead "$child";                                   sc_check second-opinion-child-stopped $?
+    has "$GATE_DIR/second-opinion.log" "second opinion KILLED"; sc_check reaped-by-the-exit-trap $?
+  fi
+  sig_kill_all
+  return 0
+}
+sc_signal_acts_during_the_poll() {   # the poll is waited on in the background, so TERM does not wait out its sleep
+  SC_FAILS=""
+  reset
+  : > "$STUB_DIR/hold"; : > "$STUB_DIR/hold.lock"
+  sig_launch 5 "$TPR" "$SCOPE"
+  if sig_await_ready && sig_await_poll 5; then
+    kill -TERM "$SIG_PID"
+    sig_wait_exit 3;                                     sc_check exits-within-3s-not-after-the-5s-poll $?
+    [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
+  fi
+  sig_kill_all
+  return 0
+}
+
 # ── the scope file is kept whole, one copy per round (#2379) ─────────────────
 # Only the ATTACK body reaches the brief. The scope's header and every section after
 # the ATTACK are what a re-run or a later re-review needs, and they were never saved.
@@ -1754,6 +1994,15 @@ run_scenarios \
   "sc_fake_runner_never_up_is_red::a fake second opinion that never starts is a RED scenario with its reason, and no proof can be built on it" \
   "sc_proof_verdicts::a mutation proof is red-then-green; a harness failure is inconclusive, never the mutant caught" \
   "sc_reap_not_a_runner::a pid file naming some other process kills nothing" \
+  "sc_signal_term_stops_round::a TERM stops the gate that holds the lock, its children too, and the lock goes with it" \
+  "sc_signal_stops_recorded_runner::a pid file naming a gate runner: a TERM stops it and its child (the sh forks Codex)" \
+  "sc_signal_unrelated_pid_left_alone::a pid file naming a process that is not a gate runner is left alone, and the log says so" \
+  "sc_signal_lock_of_another_holder_left_alone::a lock held by something that is not this PR's velo-pr-gate is kept, and the log says so" \
+  "sc_signal_int_exits_130::INT stops the round as TERM does, and exits 130" \
+  "sc_signal_hup_exits_129::HUP stops the round as TERM does, and exits 129" \
+  "sc_signal_second_term_harmless::a runner that ignores TERM is KILLed after the grace, and a second TERM changes nothing" \
+  "sc_signal_exit_trap_reaps_second_opinion::the EXIT trap reaps the second opinion on a signal's exit too" \
+  "sc_signal_acts_during_the_poll::a TERM during the poll acts at once, not after the poll's sleep" \
   "sc_scope_copy::the WHOLE scope file is saved as scope.<UTC>.md, not just its ATTACK body" \
   "sc_scope_copy_survives_failure::a round that dies in the plan or at the launch still leaves the scope" \
   "sc_scope_copy_per_round::each round keeps its own copy; a same-second round takes a suffix and overwrites nothing" \
@@ -2294,6 +2543,34 @@ prove_run "previous round reaped first" sc_reap_previous_round \
 # From here on' '# From here on'
 prove_run "only a runner is killed" sc_reap_not_a_runner \
   '    *velo-openai-agents-runner*|*velo-openrouter-agent*) ;;' '    *) ;;'
+prove_run "a TERM is trapped, so the round is stopped and not simply killed" sc_signal_term_stops_round \
+  "trap 'gate_on_signal TERM 143' TERM" ':'
+prove_run "the lock is removed with its holder" sc_signal_term_stops_round \
+  '      rm -rf "$LOCK"' ':'
+prove_run "a runner's children are stopped with it" sc_signal_stops_recorded_runner \
+  '  for c in $(pgrep -P "$1" 2>/dev/null); do gate_tree "$c"; done' '  :'
+prove_run "only a gate runner is stopped (the pid file's process is checked by its command line)" sc_signal_stops_recorded_runner \
+  '    if gate_is_runner "$cmd"; then' '    if false; then'
+prove_run "a pid file naming some other process leaves it alone" sc_signal_unrelated_pid_left_alone \
+  '      warn "pid $pid from $f is not a gate runner' '      gate_add_tree "$pid"; warn "pid $pid from $f is not a gate runner'
+prove_run "a lock held by something that is not this PR's velo-pr-gate is left alone" sc_signal_lock_of_another_holder_left_alone \
+  '      *) warn "the gate lock for #$PR is held by pid' '      *) LOCK_HOLDER="$HOLDER"; gate_add_tree "$HOLDER"; warn "the gate lock for #$PR is held by pid'
+prove_run "INT is trapped" sc_signal_int_exits_130 \
+  "trap 'gate_on_signal INT 130' INT" ':'
+prove_run "INT exits 130" sc_signal_int_exits_130 \
+  "trap 'gate_on_signal INT 130' INT" "trap 'gate_on_signal INT 143' INT"
+prove_run "HUP is trapped" sc_signal_hup_exits_129 \
+  "trap 'gate_on_signal HUP 129' HUP" ':'
+prove_run "HUP exits 129" sc_signal_hup_exits_129 \
+  "trap 'gate_on_signal HUP 129' HUP" "trap 'gate_on_signal HUP 143' HUP"
+prove_run "a runner that ignores TERM is KILLed after the grace" sc_signal_second_term_harmless \
+  '      kill -KILL "$pid" 2>/dev/null' ':'
+prove_run "the signal exits, so the round does not resume after it" sc_signal_second_term_harmless \
+  '  exit "$2"' '  :'
+prove_run "the EXIT trap reaps the second opinion" sc_signal_exit_trap_reaps_second_opinion \
+  "trap 'reap_second_opinion 0' EXIT" ':'
+prove_run "the poll is waited on in the background, so a signal acts during it" sc_signal_acts_during_the_poll \
+  '      sleep "$poll" & wait $!' '      sleep "$poll"'
 
 # The scope copy (#2379, #2380). The copy is written to a temp file and published under its
 # final name by a hard link; the anchors below are the pieces of that block.

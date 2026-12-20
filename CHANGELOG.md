@@ -6,10 +6,12 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — a TERM, INT or HUP to `velo-gate-run` stops the round's gate processes and its lock, instead of leaving them running
+
+A signal ended only the wrapper. Codex, the check-code and spec legs and the second opinion are launched detached by `velo-pr-gate` and recorded in `<log>.pid`, and nothing stopped them: after a signal they kept running, the gate lock stayed held for them, and the next round was refused with `a gate is already running` until they finished on their own. Now TERM, INT and HUP stop the round: its own children; every recorded runner whose command line is a gate runner, with its children (`sh -c "… codex review …"` forks Codex, so a TERM to the `sh` alone leaves Codex running); and the lock holder when it is this PR's `velo-pr-gate`, after which the lock is removed. A pid that is not a gate runner, and a lock held by anything else, are left alone and named in the output. The second opinion is reaped by the EXIT trap, as on any exit. The exit status is 143, 130 or 129. `VELO_GATE_STOP_GRACE` (default 5 s) is the grace between TERM and KILL. The run step's poll is backgrounded, so a signal there acts at once. Known gap: `velo-task cancel` stops the Vanth job, which is `velo-pr-gate` and has no signal handler, so it never reaches this wrapper.
+
 ### Fixed — the second opinion runs in a throwaway worktree of the gated head, never in the PR's own (PR 3323)
-
 **Prevents:** a concurrent worker's uncommitted edits being reverted in the PR worktree. The second-opinion leg was started with `--cwd` at the PR worktree, and its tools include `bash`, which runs in `--cwd`: on PR 3323 it reverted a worker's uncommitted edits. The leg now runs in `gate/<pr>/second-opinion-wt`, a detached checkout of the gated head. `velo-gate-run` removes that worktree when the leg ends, on every exit (the process is reaped first). A throwaway that cannot be made skips the leg with a warning; the leg never falls back to the PR worktree. `VELO_SECOND_OPINION=0` still skips it entirely. The leg is not read-only by construction (`READ_ONLY_TOOLS` keeps `bash`); the read-only marker is an instruction to the model, not a guarantee.
-
 ### Fixed — the live `velo-repo-lib.sh` carried a `VELO_BASE_BRANCH` override the repo did not, so `install.sh` would have silently removed it
 
 The live copy had an override (cut the worktree from an integration branch instead of master) edited in by hand and never committed; the next `install.sh` would have overwritten it and broken integration-branch dispatches without any error. The repo now carries it: `VELO_BASE_BRANCH` unset means master as before.

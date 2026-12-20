@@ -10,6 +10,7 @@
 #   10s         1s     velo-pr-gate: is the dispatched reviewer still alive?
 #   5s          0.1s   velo-gate-run: poll interval for Codex / the second opinion
 #   120s        1s     velo-gate-run: grace before a running second opinion is killed
+#   5s          1s     velo-gate-run: grace from TERM to KILL for the gate processes a signal stops
 #   5s          0      velo-gate-run / velo-gate-finish: delay between gh retries
 #   0.2s        0.1s   velo-pr-gate / velo-gate-run: poll for the pid a just-made gate lock has not written yet (x10)
 #   900s        5s     velo-spec-review: Codex timeout
@@ -28,6 +29,7 @@
 export VELO_GATE_HEALTH_SECS=1
 export VELO_GATE_POLL=0.1
 export VELO_SECOND_OPINION_GRACE=1
+export VELO_GATE_STOP_GRACE=1
 export VELO_GATE_RETRY_DELAY=0
 export VELO_GATE_LOCK_POLL=0.1
 export VELO_SPEC_TIMEOUT=5
