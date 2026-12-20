@@ -10,6 +10,15 @@ Newest first.
 
 **Prevents:** a concurrent worker's uncommitted edits being reverted in the PR worktree. The second-opinion leg was started with `--cwd` at the PR worktree, and its tools include `bash`, which runs in `--cwd`: on PR 3323 it reverted a worker's uncommitted edits. The leg now runs in `gate/<pr>/second-opinion-wt`, a detached checkout of the gated head. `velo-gate-run` removes that worktree when the leg ends, on every exit (the process is reaped first). A throwaway that cannot be made skips the leg with a warning; the leg never falls back to the PR worktree. `VELO_SECOND_OPINION=0` still skips it entirely. The leg is not read-only by construction (`READ_ONLY_TOOLS` keeps `bash`); the read-only marker is an instruction to the model, not a guarantee.
 
+||||||| 6ba3a55
+### Fixed — the live `velo-repo-lib.sh` carried a `VELO_BASE_BRANCH` override the repo did not, so `install.sh` would have silently removed it
+
+The live copy had an override (cut the worktree from an integration branch instead of master) edited in by hand and never committed; the next `install.sh` would have overwritten it and broken integration-branch dispatches without any error. The repo now carries it: `VELO_BASE_BRANCH` unset means master as before.
+
+### Added — `velo-root-tests`: the root test targets a PR's change can break run before its gates launch (PR 3317)
+
+`./run-commit.sh --fast` runs the lib and unit tests and `--test mod`, not the root `tests/*.rs` targets. PR 3317 changed code one of them exercises, passed every gate, and failed CI on that target. `velo-root-tests <worktree> [<base-ref>]` runs, one at a time, each root target that mentions a name the PR's `src/` changes touch (the stem of a changed file, or a fn, struct or enum the diff adds or removes; a rename counts both names; the first 40 names) and each root target the PR itself changed. `velo-gate-run` runs it before it launches a round and **refuses the round on any failure, or when the check cannot run** (exit 2). `VELO_SKIP_ROOT_TESTS=1` skips the check, and the output says it was skipped. `velo-root-tests --list` prints the selection and runs nothing.
+
 ### Changed — the Codex gate leg runs at reasoning effort `medium` by default (`VELO_CODEX_EFFORT` overrides)
 
 A Codex gate round took 45 to 90 minutes, and a four-round PR cost about three hours of waiting. The leg inherited `model_reasoning_effort = "high"` from the user's global `~/.codex/config.toml`, which also made every gate follow the effort the user picked for interactive work. `velo-pr-gate` now passes `-c model_reasoning_effort=${VELO_CODEX_EFFORT:-medium}` on both launch paths (`--exec` and read-only). Set `VELO_CODEX_EFFORT=high` for a large src diff.
@@ -249,7 +258,6 @@ live checkout; master moved between two runs, the prompt went from 53,135 to
 39,273 tokens, and a 6-bit model was compared against 4-bit baselines taken on a
 different prompt. The results themselves lived only in a scratch directory.
 
-||||||| 5087dd1f8
 ### Added — the haiku worker tier (#2423)
 
 `worker:haiku` routes to `velo-haiku` on `anthropic/claude-haiku-5.5` ($0.10/M

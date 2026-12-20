@@ -623,6 +623,55 @@ PY
   fi
 fi
 
+# ---- the root test targets, before any gate launches (D1) ------------------------
+#
+# ./run-commit.sh --fast runs the lib and unit tests and `--test mod`, not the root tests/*.rs targets, so a PR can pass
+# every gate and then fail CI on a target its change broke (PR 3317). velo-root-tests runs the root targets this PR's
+# change can break, in the PR's own worktree, against the base the review diffs (origin/<default>). A failure, or a check
+# that cannot run, refuses the round HERE, before anything is moved aside or launched. VELO_SKIP_ROOT_TESTS=1 skips the
+# check, and the output says it was skipped.
+ROOT_TESTS_BIN="${VELO_ROOT_TESTS_BIN:-$HERE/velo-root-tests}"
+root_tests_gate() {
+  local branch wt_path out rc
+  if [[ "${VELO_SKIP_ROOT_TESTS:-0}" == "1" ]]; then
+    warn "root test targets NOT checked for #$PR: VELO_SKIP_ROOT_TESTS=1 is set"
+    return 0
+  fi
+  # A transient gh failure is retried the way velo-pr-gate's own reads are (run_gate_step): one blip must not refuse a round.
+  local attempt
+  for ((attempt = 1; attempt <= MAX_RETRIES + 1; attempt++)); do
+    branch=$(gh pr view "$PR" --repo "$REPO" --json headRefName --jq .headRefName 2>/dev/null) || branch=""
+    [[ -n "$branch" ]] && break
+    [[ $attempt -le $MAX_RETRIES ]] && sleep "$RETRY_DELAY"
+  done
+  [[ -n "$branch" ]] || die "could not read the head branch of #$PR, so its root test targets cannot be checked: the gate was NOT launched.
+  VELO_SKIP_ROOT_TESTS=1 skips this check."
+  if [[ $REPO_IS_DEFAULT -eq 1 ]]; then
+    wt_path=$(git worktree list --porcelain 2>/dev/null | awk -v b="refs/heads/$branch" '
+      /^worktree /{p=$2} /^branch /{if($2==b) print p}' | head -1)
+  else
+    repo_worktree "$branch" || die "$REPO_ERR
+  The root test targets were not checked: the gate was NOT launched. VELO_SKIP_ROOT_TESTS=1 skips this check."
+    wt_path="$REPO_WT"
+  fi
+  [[ -n "$wt_path" ]] || die "no local worktree is checked out on '$branch' (#$PR), so its root test targets cannot be checked: the gate was NOT launched.
+  VELO_SKIP_ROOT_TESTS=1 skips this check."
+  repo_base_branch || die "$REPO_ERR
+  The root test targets were not checked: the gate was NOT launched. VELO_SKIP_ROOT_TESTS=1 skips this check."
+  [[ -x "$ROOT_TESTS_BIN" ]] || die "velo-root-tests not found or not executable: $ROOT_TESTS_BIN
+  The root test targets were not checked: the gate was NOT launched. VELO_SKIP_ROOT_TESTS=1 skips this check."
+  echo
+  echo "── root test targets ──"
+  out=$("$ROOT_TESTS_BIN" "$wt_path" "$WT_BASE_REF" 2>&1); rc=$?
+  printf '%s\n' "$out"
+  if [[ $rc -ne 0 ]]; then
+    die "the root test targets of #$PR did not pass (velo-root-tests exit $rc: 1 = a target failed, 2 = the check could not run): the gate was NOT launched.
+  Fix what failed above, then re-run this round. VELO_SKIP_ROOT_TESTS=1 skips this check."
+  fi
+  ok "root test targets: nothing failed (in $wt_path, against $WT_BASE_REF)"
+}
+root_tests_gate
+
 # ---- 4. run the gates ------------------------------------------------------------
 #
 # Whatever an earlier round left for Codex is moved aside first. velo-pr-gate
