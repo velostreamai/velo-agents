@@ -1081,7 +1081,7 @@ EOF
       # pass moved to the top level and the subcommand now REJECTS it:
       #   error: unexpected argument '--dangerously-bypass-approvals-and-sandbox'
       # which killed the leg at launch every time (#2171).
-      nohup sh -c "cd '$WTPATH' && codex review - < '$OUT'" > "$CODEX_LOG" 2>&1 &
+      nohup sh -c "cd '$WTPATH' && codex review -c model_reasoning_effort=${VELO_CODEX_EFFORT:-medium} - < '$OUT'" > "$CODEX_LOG" 2>&1 &
       CODEX_PID=$!
       gate_track_pid "$CODEX_PID" "$CODEX_LOG"
       GATE_DISPATCHED=1
@@ -1099,7 +1099,7 @@ EOF
       # A reviewer with write access to a live PR worktree can mutate the tree
       # the merge decision is about — and this session lost a check-spec report
       # to exactly that, a fix agent writing into the worktree concurrently.
-      nohup sh -c "cd '$WTPATH' && codex review -c sandbox_mode=read-only - < '$OUT'" > "$CODEX_LOG" 2>&1 &
+      nohup sh -c "cd '$WTPATH' && codex review -c sandbox_mode=read-only -c model_reasoning_effort=${VELO_CODEX_EFFORT:-medium} - < '$OUT'" > "$CODEX_LOG" 2>&1 &
       CODEX_PID=$!
       gate_track_pid "$CODEX_PID" "$CODEX_LOG"
       GATE_DISPATCHED=1

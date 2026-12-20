@@ -112,7 +112,7 @@ if grep -q 'dispatch_local check-spec' "$GATE"; then
 else
   fail "check-spec routing changed unexpectedly"
 fi
-if grep -q "codex review - < '\$OUT'" "$GATE"; then
+if grep -qE "codex review (-c [A-Za-z_]+=[^ ]+ )*- < '[$]OUT'" "$GATE"; then
   ok "code-review still dispatches to codex"
 else
   fail "code-review routing changed unexpectedly"
