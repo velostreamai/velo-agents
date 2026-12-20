@@ -6,6 +6,14 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — the scope-copy race proof (velo-agents#50) went green on a loaded runner, and a merge to `main` could cancel the previous merge's CI run
+
+**Prevents:** a red `main` read as a flake, and merged combinations (#53 + #54 + #56) going untested. The race harness's barrier gave a slow second round 10 s to arrive; past that the first round published alone and the mutant looked correct. The barrier now waits 60 s (it costs nothing when both arrive). `ci.yml` cancels in-progress runs only for pull requests, so every push to `main` runs to the end.
+
+### Fixed — `velo-task cancel` of a gate stopped the job but left its Codex and reviewer runners running; and `main` CI was red after #53, #54 and #56 merged
+
+**Prevents:** a cancelled gate burning Codex and OpenRouter tokens with nobody waiting. `velo-pr-gate` now traps TERM, INT and HUP and stops every runner recorded in `<log>.pid` (and its children) whose command line is a gate runner, TERM then KILL after `VELO_GATE_STOP_GRACE`, exiting 143, 130 or 129. A second signal while stopping is ignored in both `velo-pr-gate` and `velo-gate-run`, so it cannot exit before the first has removed the lock. `tests/test_pr_gate_cancel.sh` pins it (5 mutation proofs). CI: `test_second_opinion_isolation.sh` now skips the root-test hook (its fixtures have no `origin/master`); the poll-signal proof uses a 20 s poll so a loaded runner cannot make the mutant look green.
+
 ### Fixed — a TERM, INT or HUP to `velo-gate-run` stops the round's gate processes and its lock, instead of leaving them running
 
 A signal ended only the wrapper. Codex, the check-code and spec legs and the second opinion are launched detached by `velo-pr-gate` and recorded in `<log>.pid`, and nothing stopped them: after a signal they kept running, the gate lock stayed held for them, and the next round was refused with `a gate is already running` until they finished on their own. Now TERM, INT and HUP stop the round: its own children; every recorded runner whose command line is a gate runner, with its children (`sh -c "… codex review …"` forks Codex, so a TERM to the `sh` alone leaves Codex running); and the lock holder when it is this PR's `velo-pr-gate`, after which the lock is removed. A pid that is not a gate runner, and a lock held by anything else, are left alone and named in the output. The second opinion is reaped by the EXIT trap, as on any exit. The exit status is 143, 130 or 129. `VELO_GATE_STOP_GRACE` (default 5 s) is the grace between TERM and KILL. The run step's poll is backgrounded, so a signal there acts at once. Known gap: `velo-task cancel` stops the Vanth job, which is `velo-pr-gate` and has no signal handler, so it never reaches this wrapper.

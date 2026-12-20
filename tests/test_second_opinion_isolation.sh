@@ -187,7 +187,7 @@ run_pr_gate() {   # <sandbox> <scope-file> [flags...]: velo-pr-gate for PRN, fro
 }
 
 run_round() {   # <sandbox> <scope>: velo-gate-run for PRN, its run step a velo-task stub that runs the job now
-  ( cd "$1/repo" && env HOME="$1/home" VELO_STATE="$1/state" PATH="$1/gitbin:$1/bin:$PATH" VELO_SECOND_OPINION=1 \
+  ( cd "$1/repo" && env HOME="$1/home" VELO_STATE="$1/state" PATH="$1/gitbin:$1/bin:$PATH" VELO_SECOND_OPINION=1 VELO_SKIP_ROOT_TESTS=1 \
       VELO_TASK_BIN="$1/bin/velo-task" bash "$R/bin/velo-gate-run" "$PRN" "$2" )
 }
 

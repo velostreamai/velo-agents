@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main is the check that the merged result is green: a second merge must not cancel it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # tests/run.sh runs 73+ suites one after another and takes 17-29 minutes on one runner. Each shard below is a runner of its own - a
 # clean checkout that shares nothing with the others - running one weight-balanced slice of the suites (`run.sh --shard I/N`,
