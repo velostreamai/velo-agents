@@ -2375,6 +2375,14 @@ prove_run_race() {   # <label> <scenario> <anchor> <replacement>
     "$fn"; red="$SC_FAILS"
     [[ -n "$red" ]] && break
   done
+  if [[ -z "$red" ]]; then   # the mutant never raced red: leave what the last attempt did, so the next occurrence is diagnosable
+    {
+      echo "RACE-PROOF DIAGNOSTIC ($RACE_PROOF_TRIES tries, none red): barrier dir and both rounds' output"
+      ls -la "$TMPD/race" 2>&1
+      for f in "$TMPD/race.a.out" "$TMPD/race.b.out"; do echo "--- $f"; head -20 "$f" 2>&1; done
+      echo "--- scope copies"; ls -la "$GATE_DIR" 2>&1 | grep scope
+    } >&2
+  fi
   RUN_UNDER_TEST="$RUN_REAL"
   "$fn"
   report_proof "$label" "$fn" "$red" "$SC_FAILS" "$(head -1 "$HARNESS_FAILED" 2>/dev/null)"
