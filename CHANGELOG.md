@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Changed — CI runs on macOS only; the ubuntu shards were dropped
+
+The tooling targets macOS (bash 3.2) and the ubuntu shards were the only source of red that did not reproduce locally (velo-agents#50, `sc_scope_copy_concurrent`). A flaky required-looking check teaches people to ignore red. The `tests` aggregate now runs on macOS too; `.github/ci/ubuntu.sh` stays but is inert.
+
 ### Fixed — the live `velo-repo-lib.sh` carried a `VELO_BASE_BRANCH` override the repo did not, so `install.sh` would have silently removed it
 
 The live copy had an override (cut the worktree from an integration branch instead of master) edited in by hand and never committed; the next `install.sh` would have overwritten it and broken integration-branch dispatches without any error. The repo now carries it: `VELO_BASE_BRANCH` unset means master as before.

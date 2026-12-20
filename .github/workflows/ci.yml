@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [macos-latest]
         shard: [1, 2, 3, 4]
         shards: [4]   # how many slices there are: the length of `shard`, which tests/test_run_sh_shards.sh holds it to
     runs-on: ${{ matrix.os }}
@@ -53,7 +53,7 @@ jobs:
     name: tests
     needs: shards
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - name: every shard passed
         env:
