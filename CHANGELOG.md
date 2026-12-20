@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — the scope-copy race proof is retried up to five times, so a loaded runner that never lets the mutant race no longer reads as a missing test (velo-agents#50)
+
+**Prevents:** a red `main` on one ubuntu shard in about three, from a proof that needs the scheduler to overlap two rounds. The mutant gets five runs and the first red counts; the real script still runs once and must be green. A defect the test cannot see stays green in all five and is still reported. Reproduced as passing in an ubuntu 24.04 container, so the cause is runner load, not the script.
+
 ### Fixed — the scope-copy race proof (velo-agents#50) went green on a loaded runner, and a merge to `main` could cancel the previous merge's CI run
 
 **Prevents:** a red `main` read as a flake, and merged combinations (#53 + #54 + #56) going untested. The race harness's barrier gave a slow second round 10 s to arrive; past that the first round published alone and the mutant looked correct. The barrier now waits 60 s (it costs nothing when both arrive). `ci.yml` cancels in-progress runs only for pull requests, so every push to `main` runs to the end.
