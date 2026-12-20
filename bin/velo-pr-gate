@@ -92,8 +92,10 @@
 #                              so it does NOT end in "review" — the diff-range
 #                              lookup below treats any `*review @ sha` stamp as
 #                              a completed review, and a second-opinion stamp
-#                              must not move Codex's next range. Skip with
-#                              VELO_SECOND_OPINION=0.
+#                              must not move Codex's next range. It runs in a
+#                              throwaway worktree of the gated head, never in the
+#                              PR's own: its tools include bash, which runs in
+#                              --cwd. Skip with VELO_SECOND_OPINION=0.
 #
 # Every gate is dispatched by this script except check-code's opt-in sonnet route,
 # which is prepared here and launched by the orchestrator (see above).
@@ -507,6 +509,37 @@ gate_track_detached() {  # $1 = pid, $2 = log path (pid persisted to $2.pid)
   printf '%s\n' "$1" > "$2.pid"
 }
 # <<< velo-gate-track-pid
+
+# The second opinion's throwaway worktree: a detached checkout of the head this gate reviews ($HEAD), made fresh for each
+# launch at $SO_WT, with the PR worktree it was cut from recorded in $SO_SRC, which velo-gate-run reads to remove it. A
+# stale one at $SO_WT, left by a round that was not reaped, goes first. Returns 1 when the leg must be SKIPPED. The leg is
+# non-blocking, and there is no fallback to $WTPATH: its bash tool runs in --cwd, so $WTPATH is the one tree it must not get.
+second_opinion_wt_make() {
+  local err
+  if [[ -e "$SO_WT" || -L "$SO_WT" ]]; then
+    if ! err=$(git -C "$WTPATH" worktree remove --force "$SO_WT" 2>&1); then
+      warn "git could not remove the stale second-opinion worktree $SO_WT ($err); deleting it instead"
+    fi
+    if [[ -e "$SO_WT" || -L "$SO_WT" ]] && ! rm -rf "$SO_WT"; then
+      warn "second opinion SKIPPED: the stale worktree $SO_WT could not be deleted"
+      return 1
+    fi
+  fi
+  # A record whose directory is already gone would make the add below refuse the path.
+  if ! err=$(git -C "$WTPATH" worktree prune 2>&1); then
+    warn "git worktree prune in $WTPATH failed: $err"
+  fi
+  if ! printf '%s\n' "$WTPATH" > "$SO_SRC"; then
+    warn "second opinion SKIPPED: could not record the worktree it is cut from in $SO_SRC"
+    return 1
+  fi
+  if ! err=$(git -C "$WTPATH" worktree add --detach "$SO_WT" "$HEAD" 2>&1); then
+    warn "second opinion SKIPPED: could not make a throwaway worktree of $HEAD at $SO_WT ($err)."
+    warn "  It is non-blocking, so the gate goes on without it. It does not run in $WTPATH instead."
+    return 1
+  fi
+  return 0
+}
 
 dispatch_local() {  # $1 = skill, $2 = log suffix
   local skill="$1" log="$GATE_DIR/$2.log"
@@ -1131,18 +1164,25 @@ EOF
   # Second opinion: the SAME brief on the free local model. Deliberately outside
   # the gate accounting — it never sets GATE_DISPATCHED or GATE_FAILED, so it can
   # neither satisfy #2005's "something is running" check nor block on dying. It
-  # is extra evidence, not a gate. Read-only by construction: the marker line
-  # makes the runner register READ_ONLY_TOOLS only.
+  # is extra evidence, not a gate. Its tools are READ_ONLY_TOOLS, which still
+  # include bash, and bash runs in --cwd: so it never runs in the PR's own
+  # worktree (PR 3323: a concurrent worker's uncommitted edits were reverted
+  # there). It runs in a throwaway detached worktree of the gated head, which
+  # velo-gate-run removes when the leg ends (reap_second_opinion).
   if [[ "${VELO_SECOND_OPINION:-1}" == "1" ]]; then
     SECOND_LOG="$GATE_DIR/second-opinion.log"
-    nohup "$WRAPPER" --model "$LOCAL_MODEL" --base-url "$LMSTUDIO_URL" \
-        --policy "$POLICY" --max-turns 200 --prompt-timeout "${VELO_SECOND_OPINION_TIMEOUT:-3600}" --cwd "$WTPATH" \
-        --task "$(printf '%s\n\n' '=== THIS IS A READ-ONLY REVIEW TASK ==='; cat "$OUT")" \
-        > "$SECOND_LOG" 2>&1 &
-    SECOND_PID=$!
-    gate_track_detached "$SECOND_PID" "$SECOND_LOG"
-    ok "second-opinion -> velo-local (pid $SECOND_PID, non-blocking; --wait does not wait for it)  log: $SECOND_LOG"
-    echo "     Leads to verify, not a verdict. Its silence proves nothing."
+    SO_WT="$GATE_DIR/second-opinion-wt"
+    SO_SRC="$GATE_DIR/second-opinion-wt.src"
+    if second_opinion_wt_make; then
+      nohup "$WRAPPER" --model "$LOCAL_MODEL" --base-url "$LMSTUDIO_URL" \
+          --policy "$POLICY" --max-turns 200 --prompt-timeout "${VELO_SECOND_OPINION_TIMEOUT:-3600}" --cwd "$SO_WT" \
+          --task "$(printf '%s\n\n' '=== THIS IS A READ-ONLY REVIEW TASK ==='; cat "$OUT")" \
+          > "$SECOND_LOG" 2>&1 &
+      SECOND_PID=$!
+      gate_track_detached "$SECOND_PID" "$SECOND_LOG"
+      ok "second-opinion -> velo-local (pid $SECOND_PID, in $SO_WT, non-blocking; --wait does not wait for it)  log: $SECOND_LOG"
+      echo "     Leads to verify, not a verdict. Its silence proves nothing."
+    fi
   fi
 
   echo

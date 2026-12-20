@@ -17,6 +17,7 @@
 150 test_repo_env_workers.sh
 117 test_velo_task_hooks.sh
 64 test_gate_check_code_mode.sh
+56 test_second_opinion_isolation.sh
 33 test_orchestrd.sh
 33 test_run_sh_shards.sh
 32 test_merge_aggregate.sh
