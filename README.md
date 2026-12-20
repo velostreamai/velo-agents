@@ -1693,7 +1693,13 @@ It replaces the hand-run sequence, each step of which went wrong in some round:
    wrapper kills it, as does the start of the next round (it would otherwise keep
    writing into the log that round truncates). A pid file naming anything other
    than an agent runner kills nothing. `VELO_SECOND_OPINION_TIMEOUT` (default
-   3600s) is the runner's own bound when nothing else ends it.
+   3600s) is the runner's own bound when nothing else ends it. The second opinion
+   runs in a throwaway detached worktree of the gated head, `gate/<pr>/second-opinion-wt`,
+   never in the PR's own worktree: its tools include `bash`, which runs in the runner's
+   `--cwd`, and on PR 3323 that reverted a concurrent worker's uncommitted edits. The
+   worktree is removed with the leg, after the process is reaped, on every exit of the
+   wrapper. If it cannot be made, the leg is skipped with a warning and never falls back
+   to the PR worktree; `VELO_SECOND_OPINION=0` skips it entirely.
 
 Before step 4 the round runs the root test targets: `velo-root-tests` on the PR's worktree, against the base the review diffs. `./run-commit.sh --fast` runs the lib and unit tests and `--test mod`, not the root `tests/*.rs` targets, so a PR can pass every gate and fail CI on one (PR 3317). `velo-root-tests` runs, one at a time, each root target that mentions a name this PR's `src/` changes touch (the stem of a changed file, or a fn, struct or enum the diff adds or removes) and each root target the PR itself changed. **A failure, or a check that cannot run, refuses the round before anything is launched.** `VELO_SKIP_ROOT_TESTS=1` skips the check, and the output says it was skipped. `velo-root-tests --list <worktree>` prints the selection and runs nothing.
 

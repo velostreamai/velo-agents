@@ -135,6 +135,7 @@ echo
 echo "── gate health (end-to-end) ───────────────────────────"
 suite test_gate_health.sh bash "$HERE/test_gate_health.sh"
 suite test_second_opinion.sh bash "$HERE/test_second_opinion.sh"
+suite test_second_opinion_isolation.sh bash "$HERE/test_second_opinion_isolation.sh"
 suite test_local_backend.sh bash "$HERE/test_local_backend.sh"
 suite test_llama_server_run.sh bash "$HERE/test_llama_server_run.sh"
 suite test_llm_bench.sh bash "$HERE/test_llm_bench.sh"

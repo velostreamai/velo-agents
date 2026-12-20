@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — the second opinion runs in a throwaway worktree of the gated head, never in the PR's own (PR 3323)
+
+**Prevents:** a concurrent worker's uncommitted edits being reverted in the PR worktree. The second-opinion leg was started with `--cwd` at the PR worktree, and its tools include `bash`, which runs in `--cwd`: on PR 3323 it reverted a worker's uncommitted edits. The leg now runs in `gate/<pr>/second-opinion-wt`, a detached checkout of the gated head. `velo-gate-run` removes that worktree when the leg ends, on every exit (the process is reaped first). A throwaway that cannot be made skips the leg with a warning; the leg never falls back to the PR worktree. `VELO_SECOND_OPINION=0` still skips it entirely. The leg is not read-only by construction (`READ_ONLY_TOOLS` keeps `bash`); the read-only marker is an instruction to the model, not a guarantee.
+
 ### Fixed — the live `velo-repo-lib.sh` carried a `VELO_BASE_BRANCH` override the repo did not, so `install.sh` would have silently removed it
 
 The live copy had an override (cut the worktree from an integration branch instead of master) edited in by hand and never committed; the next `install.sh` would have overwritten it and broken integration-branch dispatches without any error. The repo now carries it: `VELO_BASE_BRANCH` unset means master as before.
