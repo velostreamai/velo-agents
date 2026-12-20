@@ -179,7 +179,10 @@ fi
 SO_BLOCK=$(awk '/^  if \[\[ "\$\{VELO_SECOND_OPINION:-1\}" == "1" \]\]; then$/ {p=1} p {print} p && /^  fi$/ {exit}' "$PRGATE")
 WAIT_BLOCK=$(sed -n '/^# >>> velo-pr-gate-wait/,/^# <<< velo-pr-gate-wait/p' "$PRGATE")
 FN_BLOCK=$(sed -n '/^gate_final_codex_message/,/^}/p' "$PRGATE")
-[[ -n "$SO_BLOCK" && -n "$WAIT_BLOCK" ]] || { echo "  FAIL could not extract the second-opinion launch or the --wait block"; exit 1; }
+# The second opinion runs in a throwaway worktree of the gated head (#2350 follow-up), so its launch needs the function that
+# makes that worktree and a real repository at WTPATH: FAKE_REPO below, not a bare directory.
+SO_FN=$(sed -n '/^second_opinion_wt_make()/,/^}/p' "$PRGATE")
+[[ -n "$SO_BLOCK" && -n "$WAIT_BLOCK" && -n "$SO_FN" ]] || { echo "  FAIL could not extract the second-opinion launch, its worktree function or the --wait block"; exit 1; }
 cat > "$TMPD/fake-runner" <<'EOF'
 #!/bin/bash
 sleep 8
@@ -192,9 +195,10 @@ so_wait_secs() {   # <launch block> -> seconds --wait took; leaves the pid in $T
     set -uo pipefail
     ok() { :; }; warn() { :; }
     GATE_DIR='$TMPD/so'; WRAPPER='$TMPD/fake-runner'; LOCAL_MODEL=m; LMSTUDIO_URL=u
-    POLICY=p; WTPATH='$TMPD'; OUT='$TMPD/so/brief.md'; WAIT=1; PR=1; CODE_LOG=''; CODEX_LOG=''
+    POLICY=p; WTPATH='$FAKE_REPO'; HEAD='$EXPECT_SHA'; OUT='$TMPD/so/brief.md'; WAIT=1; PR=1; CODE_LOG=''; CODEX_LOG=''
     $TRACK_BLOCK
     $FN_BLOCK
+    $SO_FN
     $1
     $WAIT_BLOCK
   " > "$TMPD/so/out.txt" 2>&1

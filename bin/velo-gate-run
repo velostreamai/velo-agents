@@ -471,7 +471,7 @@ echo "scope file saved: $SCOPE_COPY"
 # The pid is checked against what it should be running before anything is killed:
 # a pid file can outlive its process, and the pid be reused by something else.
 SECOND_GRACE="${VELO_SECOND_OPINION_GRACE:-120}"
-reap_second_opinion() {   # <grace-seconds>: let it finish within that, then kill it
+reap_second_opinion_process() {   # <grace-seconds>: let it finish within that, then kill it
   local pidf="$GATE_DIR/second-opinion.log.pid" pid cmd deadline i
   [[ -f "$pidf" ]] || return 0
   pid=$(tr -d '[:space:]' < "$pidf")
@@ -505,6 +505,46 @@ reap_second_opinion() {   # <grace-seconds>: let it finish within that, then kil
   printf '\n[velo-gate-run] second opinion KILLED at %s: the gate round was over (grace %ss). Its report above is incomplete.\n' \
     "$(date -u +%FT%TZ)" "$1" >> "$GATE_DIR/second-opinion.log"
   warn "second opinion (pid $pid) killed — it had not finished; its partial log is $GATE_DIR/second-opinion.log"
+}
+
+# The throwaway worktree velo-pr-gate cut for the leg goes with the leg. It is removed after the process reap, and the PR
+# worktree it was cut from is in second-opinion-wt.src. A runner still alive in it keeps it (said here, and removed by the
+# next second-opinion launch on this PR), because a directory deleted under a live process breaks that process.
+remove_second_opinion_wt() {
+  local wt="$GATE_DIR/second-opinion-wt" srcf="$GATE_DIR/second-opinion-wt.src" pidf="$GATE_DIR/second-opinion.log.pid"
+  local pid="" src="" err
+  if [[ ! -e "$wt" && ! -L "$wt" ]]; then rm -f "$srcf"; return 0; fi
+  if [[ -f "$pidf" ]]; then pid=$(tr -d '[:space:]' < "$pidf"); fi
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    warn "second opinion (pid $pid) is still alive, so its worktree $wt is kept; the next second-opinion launch on this PR removes it"
+    return 1
+  fi
+  if [[ -f "$srcf" ]]; then src=$(tr -d '\n' < "$srcf"); fi
+  if [[ -n "$src" ]]; then
+    if ! err=$(git -C "$src" worktree remove --force "$wt" 2>&1); then
+      warn "git could not remove the second-opinion worktree $wt ($err); deleting it instead"
+    fi
+  else
+    warn "no record of the PR worktree $wt was cut from ($srcf): deleting it instead"
+  fi
+  if [[ -e "$wt" || -L "$wt" ]] && ! rm -rf "$wt"; then
+    warn "could not delete the second-opinion worktree $wt: remove it by hand"
+    return 1
+  fi
+  if [[ -n "$src" ]]; then
+    if ! err=$(git -C "$src" worktree prune 2>&1); then
+      warn "git worktree prune in $src failed: $err"
+    fi
+  fi
+  rm -f "$srcf"
+  return 0
+}
+
+# Ends the leg, then removes its throwaway worktree. The round's start, Codex's grace and the EXIT trap all come through
+# here, so the worktree goes with the leg on every exit.
+reap_second_opinion() {   # <grace-seconds>
+  reap_second_opinion_process "$1"
+  remove_second_opinion_wt
 }
 
 # ---- running velo-pr-gate, retrying only what is transient ----------------------
