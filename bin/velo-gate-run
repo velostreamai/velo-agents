@@ -281,6 +281,124 @@ if [[ -d "$LOCK" ]]; then
 fi
 mkdir -p "$GATE_DIR" || die "could not create $GATE_DIR"
 
+# ---- TERM, INT and HUP stop the round -------------------------------------------
+#
+# A cancel (TERM), a Ctrl-C (INT) or a hangup (HUP) ends this wrapper with a signal. Nothing else stops
+# what the round started: velo-pr-gate launches Codex, the check-code and spec legs and the second
+# opinion detached (nohup … &) and records each pid in <log>.pid, so they outlive this wrapper and the
+# gate lock stays held for them. The signal stops, in this order:
+#   1. this wrapper's own children (the poll's sleep, a plan step in progress), with their children;
+#   2. every recorded runner in the review, code and spec .log.pid files whose command line is a gate
+#      runner, with its children: `sh -c "... codex review ..."` forks Codex as a child, and a TERM to
+#      the sh alone leaves Codex running;
+#   3. the lock holder, if it is THIS PR's velo-pr-gate, with its children. The lock is removed once
+#      that holder is gone. A lock held by anything else is left alone.
+# The second opinion is not in that list: the EXIT trap below (reap_second_opinion) reaps it on every
+# exit, this one included, with the same command-line check and its own log line.
+# A pid that is not a gate runner is left alone and named in the output: a pid file outlives its
+# process, and a pid can be reused. Each target gets TERM, then KILL after VELO_GATE_STOP_GRACE seconds
+# if it still runs, and a KILL goes only to a pid that still has the command line it was listed with.
+# Exit status: 143 for TERM, 130 for INT, 129 for HUP.
+STOP_GRACE="${VELO_GATE_STOP_GRACE:-5}"
+[[ "$STOP_GRACE" =~ ^[0-9]+$ ]] || die "VELO_GATE_STOP_GRACE must be a whole number of seconds, got '$STOP_GRACE'"
+STOP_LIST=""; STOP_SEEN=""; LOCK_HOLDER=""
+gate_cmd() {   # <pid> -> stdout: its command line, empty once it is gone
+  ps -ww -o command= -p "$1" 2>/dev/null || true
+}
+gate_alive() {   # <pid>: 0 while it runs. A zombie has exited, though kill -0 still finds it
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null) || return 1
+  [[ -n "$st" && "$st" != Z* ]]
+}
+gate_is_runner() {   # <command line>: 0 for the processes a gate round starts
+  case "$1" in
+    *"codex review"*|*velo-openrouter-agent*|*velo-openai-agents-runner*|*"claude -p"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+gate_tree() {   # <pid> -> stdout: "pid|command" for it and each descendant, parents first
+  local c
+  printf '%s|%s\n' "$1" "$(gate_cmd "$1")"
+  for c in $(pgrep -P "$1" 2>/dev/null); do gate_tree "$c"; done
+}
+gate_add_tree() {   # <pid>: adds it and its descendants to STOP_LIST, each pid once
+  local line p
+  while IFS= read -r line; do
+    p="${line%%|*}"
+    case " $STOP_SEEN " in *" $p "*) continue ;; esac
+    STOP_SEEN="$STOP_SEEN $p"
+    STOP_LIST="$STOP_LIST$line"$'\n'
+  done <<<"$(gate_tree "$1")"
+}
+gate_stop_list() {   # TERM every STOP_LIST entry that runs; after STOP_GRACE seconds KILL those still there
+  local line pid deadline alive
+  while IFS= read -r line; do
+    pid="${line%%|*}"
+    [[ -n "$pid" ]] && gate_alive "$pid" && kill -TERM "$pid" 2>/dev/null
+  done <<<"$STOP_LIST"
+  deadline=$((SECONDS + STOP_GRACE))
+  while :; do
+    alive=""
+    while IFS= read -r line; do
+      pid="${line%%|*}"
+      [[ -n "$pid" ]] && gate_alive "$pid" && alive=1
+    done <<<"$STOP_LIST"
+    [[ -n "$alive" && $SECONDS -lt $deadline ]] || break
+    sleep 0.1
+  done
+  while IFS= read -r line; do
+    pid="${line%%|*}"
+    [[ -n "$pid" ]] && gate_alive "$pid" || continue
+    if [[ "$(gate_cmd "$pid")" == "${line#*|}" ]]; then
+      kill -KILL "$pid" 2>/dev/null
+    else
+      warn "pid $pid is no longer the process it was — not killed"
+    fi
+  done <<<"$STOP_LIST"
+}
+gate_stop_round() {   # what a signal stops, in the order the block above gives
+  local f pid cmd c
+  STOP_LIST=""; STOP_SEEN=""; LOCK_HOLDER=""
+  for c in $(pgrep -P $$ 2>/dev/null); do gate_add_tree "$c"; done
+  for f in "$GATE_DIR"/*.log.pid; do
+    [[ -f "$f" ]] || continue
+    [[ "${f##*/}" == second-opinion.log.pid ]] && continue   # reaped by the EXIT trap, as on any exit
+    pid=$(tr -d '[:space:]' < "$f" 2>/dev/null)
+    [[ "$pid" =~ ^[0-9]+$ ]] || { warn "$f does not hold a pid: '$pid' — nothing stopped"; continue; }
+    gate_alive "$pid" || continue
+    cmd=$(gate_cmd "$pid")
+    if gate_is_runner "$cmd"; then
+      gate_add_tree "$pid"
+    else
+      warn "pid $pid from $f is not a gate runner ('${cmd:0:80}') — left alone"
+    fi
+  done
+  if [[ -d "$LOCK" ]] && read_lock_holder "$LOCK" && gate_alive "$HOLDER"; then
+    cmd=$(gate_cmd "$HOLDER")
+    case "$cmd" in
+      *"velo-pr-gate $PR "*) LOCK_HOLDER="$HOLDER"; gate_add_tree "$HOLDER" ;;
+      *) warn "the gate lock for #$PR is held by pid $HOLDER, which is not this PR's velo-pr-gate ('${cmd:0:80}') — left alone" ;;
+    esac
+  fi
+  gate_stop_list
+  if [[ -n "$LOCK_HOLDER" ]]; then
+    if gate_alive "$LOCK_HOLDER"; then
+      warn "the gate lock for #$PR is kept: its holder, pid $LOCK_HOLDER, did not stop"
+    elif [[ "$(tr -d '[:space:]' < "$LOCK/pid" 2>/dev/null)" == "$LOCK_HOLDER" ]]; then
+      rm -rf "$LOCK"
+      warn "the gate lock for #$PR is removed: its holder, pid $LOCK_HOLDER, is stopped"
+    fi
+  fi
+}
+gate_on_signal() {   # <signal name> <exit status>
+  warn "$1: stopping this round's gate processes"
+  gate_stop_round
+  exit "$2"
+}
+trap 'gate_on_signal TERM 143' TERM
+trap 'gate_on_signal INT 130' INT
+trap 'gate_on_signal HUP 129' HUP
+
 # ---- the scope file is kept whole, one copy per round (#2379) -------------------
 #
 # Only the `## ATTACK` body reaches the brief (attack-body.md). The rest of the scope
@@ -479,7 +597,9 @@ $status_out
   Its output so far is $out."
       verdict="${status_out##* }"   # `<id> <verdict>`
       [[ "$verdict" == in-flight ]] || break
-      sleep "$poll"
+      # Backgrounded and waited for: a signal's trap runs as soon as `wait` returns. A foreground sleep
+      # would hold it for the whole poll (VELO_GATE_POLL, 15s by default).
+      sleep "$poll" & wait $!
     done
     if [[ "$verdict" == ok ]]; then
       cat "$out"   # what `tee` printed live before the job held it

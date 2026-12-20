@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — a TERM, INT or HUP to `velo-gate-run` stops the round's gate processes and its lock, instead of leaving them running
+
+A signal ended only the wrapper. Codex, the check-code and spec legs and the second opinion are launched detached by `velo-pr-gate` and recorded in `<log>.pid`, and nothing stopped them: after a signal they kept running, the gate lock stayed held for them, and the next round was refused with `a gate is already running` until they finished on their own. Now TERM, INT and HUP stop the round: its own children; every recorded runner whose command line is a gate runner, with its children (`sh -c "… codex review …"` forks Codex, so a TERM to the `sh` alone leaves Codex running); and the lock holder when it is this PR's `velo-pr-gate`, after which the lock is removed. A pid that is not a gate runner, and a lock held by anything else, are left alone and named in the output. The second opinion is reaped by the EXIT trap, as on any exit. The exit status is 143, 130 or 129. `VELO_GATE_STOP_GRACE` (default 5 s) is the grace between TERM and KILL. The run step's poll is backgrounded, so a signal there acts at once. Known gap: `velo-task cancel` stops the Vanth job, which is `velo-pr-gate` and has no signal handler, so it never reaches this wrapper.
+
 ### Changed — the Codex gate leg runs at reasoning effort `medium` by default (`VELO_CODEX_EFFORT` overrides)
 
 A Codex gate round took 45 to 90 minutes, and a four-round PR cost about three hours of waiting. The leg inherited `model_reasoning_effort = "high"` from the user's global `~/.codex/config.toml`, which also made every gate follow the effort the user picked for interactive work. `velo-pr-gate` now passes `-c model_reasoning_effort=${VELO_CODEX_EFFORT:-medium}` on both launch paths (`--exec` and read-only). Set `VELO_CODEX_EFFORT=high` for a large src diff.

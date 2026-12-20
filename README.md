@@ -336,7 +336,7 @@ one operator runs it, so scale beyond that is untested.
     velo-pr-gate                   run every gate a PR needs, each on the right model
     velo-gate                      record/inspect a PR's gate state (a LABEL, not memory)
     velo-gate-post                 post a reviewer's report on its behalf
-    velo-gate-run                  one gate round: plan, brief, ATTACK fill, dispatch, wait, Codex verdict
+    velo-gate-run                  one gate round: plan, brief, ATTACK fill, dispatch, wait, Codex verdict; TERM, INT, HUP stop its gate processes
     velo-gate-finish               post a round's reports at the gated sha, then record the verdict
     velo-gate-sweep                one compact view of every gating PR — sweep it instead of reading each gate's files
     velo-merge                     merge only if gated against the CURRENT head
@@ -385,7 +385,7 @@ one operator runs it, so scale beyond that is untested.
     test_gate_routing.sh            the routing table: one definition, three readers
     test_gate_check_code_mode.sh   the check-code route: free default, sonnet/opus opt-in, stale state cleared
     test_gate_substitution.sh      a substituted check-code reviewer is declared on the comment and the label
-    test_gate_run.sh               velo-gate-run: ATTACK fill under the exhaustive-review preamble, last-marker verdict, retry, --brief-only, one e2e round
+    test_gate_run.sh               velo-gate-run: ATTACK fill under the exhaustive-review preamble, last-marker verdict, retry, --brief-only, signals (TERM, INT, HUP), one e2e round
     test_gate_finish.sh            velo-gate-finish: post order, gated sha, idempotence, retry, no label over a missing report
     test_gate_sweep.sh             velo-gate-sweep: STALE flag, last-block verdict, per-leg caps, no-gate / gh-failure handling
     test_repo_env.sh               VELO_REPO, the gate half: the default repo's gh argv, state and review brief are byte-for-byte what they were (a golden recorded from the scripts before the change); for another repo every gh call names it, state paths never collide, a missing worktree is refused by path, `velo-pr-gate <n> --plan` plans that repo's diff; no script outside the lib spells the default; each check is proved red on a mutated copy
@@ -1692,6 +1692,19 @@ It replaces the hand-run sequence, each step of which went wrong in some round:
    writing into the log that round truncates). A pid file naming anything other
    than an agent runner kills nothing. `VELO_SECOND_OPINION_TIMEOUT` (default
    3600s) is the runner's own bound when nothing else ends it.
+
+**A signal stops the round.** `TERM` (a cancel), `INT` (Ctrl-C) and `HUP` (a closed session)
+stop this round's gate processes and exit `143`, `130` or `129`. They are: this wrapper's own
+children; every runner recorded in `review.log.pid`, `code.log.pid` and `spec.log.pid` whose
+command line is a gate runner, each with its children (`sh -c "… codex review …"` forks Codex,
+so a TERM to the `sh` alone leaves Codex running); and the lock holder, when it is this PR's
+`velo-pr-gate`, after which the lock is removed. A pid that is not a gate runner is left alone
+and named in the output, and so is a lock held by anything else. The second opinion is reaped
+by the EXIT trap, as on any exit. Each target gets TERM, then KILL after `VELO_GATE_STOP_GRACE`
+seconds (default 5). A signal that arrives during the plan or brief step, or during the Codex
+wait, is acted on when that step returns. **Known gap:** `velo-task cancel` stops the Vanth job,
+which is `velo-pr-gate` and has no signal handler, so it does not reach this wrapper, and the
+runners that job launched keep running.
 
 In step 3 the ATTACK always opens with `rules/gate-attack-preamble.md`, the one-round
 exhaustive-review rules: finish every item, build the matrix before judging, diff every new parser
