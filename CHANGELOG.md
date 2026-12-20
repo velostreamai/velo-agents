@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Added — pre-gate sweep items 7 (hot-path shape) and 8 (bench before push)
+
+**Prevents:** per-row first drafts on hot paths. On #3311 the pinned SUM-overflow design screened every row; the first columnar version cost +13.9% at 10 rows per record and was caught only by a human asking whether it was batch-native and hoisted. Every worker brief now carries a per-batch clearing test, an exact per-row path only on failure, hoisted batch-constants, and a 10/100-row bench (instructions retired and wall, median of 5) with a stop threshold. The orchestrator checks a hot-path design against the same items before dispatch.
+
 ### Fixed — the scope-copy race proof is retried up to five times, so a loaded runner that never lets the mutant race no longer reads as a missing test (velo-agents#50)
 
 **Prevents:** a red `main` on one ubuntu shard in about three, from a proof that needs the scheduler to overlap two rounds. The mutant gets five runs and the first red counts; the real script still runs once and must be green. A defect the test cannot see stays green in all five and is still reported. Reproduced as passing in an ubuntu 24.04 container, so the cause is runner load, not the script.

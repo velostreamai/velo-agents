@@ -186,6 +186,7 @@ be in the file: `cat ~/.agents/rules/worker-pre-gate-sweep.md >> <brief>`.
 - Check `df -h` before a batch — worktree `target/` dirs are ~20 GB each and a
   full disk kills workers with errors that look like code bugs.
 - Check the runner's final line for `changed=` and `leaked_tool_calls=`.
+- Before dispatching a hot-path design (sql/execution, window_v2, processors, algorithms, readers), check it against sweep items 7 and 8: a per-batch clearing test, the exact per-row path only on failure, batch-constant work hoisted, and a 10/100-row bench with a stop threshold. Pin that shape in the brief; a per-row first draft costs a worker round.
 
 ## 15. Discovery and edit tooling — the brief SPECIFIES it (code-changing briefs)
 
