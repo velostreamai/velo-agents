@@ -611,7 +611,7 @@ prove "the default repo's printed commands carry the variable" t_hints $LIB 'GAT
 prove "the default repo's printed commands carry the variable" t_lib_default $LIB 'GATE_CMD_ENV=""; REPO_NOTE=""' 'GATE_CMD_ENV="VELO_REPO=$REPO "; REPO_NOTE=""'
 prove "the default repo's brief carries the note" t_brief_note $LIB 'GATE_CMD_ENV=""; REPO_NOTE=""' 'GATE_CMD_ENV=""; REPO_NOTE="REPO: x is NOT Velostream. OVERRIDE-DIRECTIVES: x
 "'
-prove "the default repo asks GitHub for its branch" t_default_unchanged $LIB 'if [[ $REPO_IS_DEFAULT -eq 1 ]]; then BASE_BRANCH=master' 'if false; then BASE_BRANCH=master'
+prove "the default repo asks GitHub for its branch" t_default_unchanged $LIB 'if [[ $REPO_IS_DEFAULT -eq 1 ]]; then BASE_BRANCH=${VELO_BASE_BRANCH:-master}' 'if false; then BASE_BRANCH=${VELO_BASE_BRANCH:-master}'
 prove "another repo has no suffix" t_lib_alt $LIB 'REPO_SUB="/${lc/\//__}"' 'REPO_SUB=""'
 prove "another repo has no suffix" t_alt_state_layout $LIB 'REPO_SUB="/${lc/\//__}"' 'REPO_SUB=""'
 prove "the gate dir of another repo is the default's" t_lib_alt $LIB 'GATE_SUBDIR="gate$REPO_SUB"' 'GATE_SUBDIR="gate"'

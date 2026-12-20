@@ -103,7 +103,8 @@ repo_worktree() {
 # callers have always spelled it out), the repo's own default branch as GitHub names it otherwise. Returns 1, with
 # REPO_ERR, when GitHub does not say.
 repo_base_branch() {
-  if [[ $REPO_IS_DEFAULT -eq 1 ]]; then BASE_BRANCH=master; WT_BASE_REF=origin/master; return 0; fi
+  # VELO_BASE_BRANCH (optional) cuts the worktree from an integration branch instead of master; unset = unchanged.
+  if [[ $REPO_IS_DEFAULT -eq 1 ]]; then BASE_BRANCH=${VELO_BASE_BRANCH:-master}; WT_BASE_REF=origin/$BASE_BRANCH; return 0; fi
   BASE_BRANCH=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null)
   if [[ -z "$BASE_BRANCH" || "$BASE_BRANCH" == null ]]; then
     REPO_ERR="GitHub does not name a default branch for $REPO (gh repo view $REPO failed, or the repo has no commits)"
