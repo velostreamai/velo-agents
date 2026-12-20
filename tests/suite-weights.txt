@@ -78,6 +78,7 @@
 1 test_policy_single_source.sh
 1 test_pr_gate_wait.sh
 8 test_pr_gate_cancel.sh
+6 test_gate_bench_leg.sh
 1 test_require_wait_hook.sh
 1 test_routing.sh
 1 test_runner_accounting.py

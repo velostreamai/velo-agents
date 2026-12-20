@@ -738,7 +738,7 @@ removed:
 
 **Which gates a PR needs is computed, not chosen.** `velo-gate --plan` reads the
 diff: `src/` touched adds `check-code`; a linked issue with 3+ acceptance bars
-adds `check-spec`; anything under `.agents/` requires `code-review`, because
+adds `check-spec`; a diff under `src/velostream/sql/execution/` or `src/velostream/datasource/` adds `bench` (the PR body must hold a `## Bench` table with 10 and 100 rows-per-record rows and an `instructions` column; waivable only by a named approver); anything under `.agents/` requires `code-review`, because
 tooling governs every other run. **Which model runs each gate is fixed** —
 `code-review` to Codex, `check-code` to the free OpenRouter tier (a read-only
 Sonnet agent, or opus at `--effort high`, only on request), `check-spec` to the local worker. Hand-
