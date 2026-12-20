@@ -2360,6 +2360,25 @@ prove_run() {   # <label> <scenario> <anchor> <replacement> [<anchor> <replaceme
   "$fn"
   report_proof "$label" "$fn" "$red" "$SC_FAILS" "$(head -1 "$HARNESS_FAILED" 2>/dev/null)"
 }
+# A proof of a RACE: the mutant is red only when the scheduler lets the two rounds collide, and on a loaded
+# runner they sometimes do not (velo-agents#50: green on one GitHub ubuntu shard in about three). The mutant
+# gets up to RACE_PROOF_TRIES runs and the proof counts the first red; a defect that never races red in all of
+# them is still reported, so the proof keeps its power. The real script runs once and must be green.
+RACE_PROOF_TRIES=5
+prove_run_race() {   # <label> <scenario> <anchor> <replacement>
+  local label="$1" fn="$2" red="" i
+  shift 2
+  if ! mutate_run "$@"; then fail "MUTATION-PROOF $label: anchor not found — did the script change shape?"; return; fi
+  RUN_UNDER_TEST="$TMPD/mut/velo-gate-run"
+  for i in $(seq 1 "$RACE_PROOF_TRIES"); do
+    rm -f "$HARNESS_FAILED"
+    "$fn"; red="$SC_FAILS"
+    [[ -n "$red" ]] && break
+  done
+  RUN_UNDER_TEST="$RUN_REAL"
+  "$fn"
+  report_proof "$label" "$fn" "$red" "$SC_FAILS" "$(head -1 "$HARNESS_FAILED" 2>/dev/null)"
+}
 prove_prgate() {   # <label> <scenario> <anchor> <replacement>
   local label="$1" fn="$2" old="$3" new="$4" red
   if ! make_prgate "$TMPD/mut/velo-pr-gate" "$old" "$new"; then fail "MUTATION-PROOF $label: anchor not found — did the script change shape?"; return; fi
@@ -2605,7 +2624,7 @@ SCOPE_STAMP=$(date -u +%Y%m%dT%H%M%SZ)' \
 }'
 prove_run "a round never overwrites an earlier copy" sc_scope_copy_per_round \
   "$PUBLISH" 'if SCOPE_ERR=$(ln -f "$SCOPE_TMP" "$SCOPE_COPY" 2>&1); then'
-prove_run "two rounds in one second each keep their own copy (the name is taken atomically)" sc_scope_copy_concurrent \
+prove_run_race "two rounds in one second each keep their own copy (the name is taken atomically)" sc_scope_copy_concurrent \
   "$PUBLISH" 'if [[ ! -e "$SCOPE_COPY" ]] && SCOPE_ERR=$(ln -f "$SCOPE_TMP" "$SCOPE_COPY" 2>&1); then'
 prove_run "a publish that takes no name stops the round (it is not a collision)" sc_scope_copy_unwritable \
   "$NOT_A_COLLISION" 'elif false; then'
