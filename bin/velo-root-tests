@@ -1,0 +1,165 @@
+#!/bin/bash
+# velo-root-tests - run the repo-root integration targets a change can break, and say which passed.
+#
+#   velo-root-tests [--list] <worktree> [<base-ref>]
+#
+#   --list      print the selected targets and why, and run nothing
+#   base-ref    what the change is measured against (default origin/master); the diff is base-ref...HEAD
+#
+# ./run-commit.sh --fast runs the lib and unit tests and `--test mod` (tests/mod.rs), but not the other root targets:
+# tests/*.rs directly under tests/, and nothing in a subdirectory. A PR that changed code one of them tests passed the
+# gate and then failed CI on that target (PR 3317).
+#
+# A root target is SELECTED when either
+#   - it mentions, as a whole word, a name this PR's src/ changes touch: the stem of a changed src/ file (declared_columns
+#     for src/.../declared_columns.rs; for a mod.rs or lib.rs, also the name of its directory), or the name of a fn, struct
+#     or enum added or removed in the diff (git diff -U0). The first 40 names are matched, and a note says when there are
+#     more; or
+#   - this PR changed it. A target the PR adds, and that mentions nothing else, is still one CI runs.
+# A selected target runs alone:
+#   cargo nextest run --manifest-path <worktree>/Cargo.toml --no-default-features --test <target>
+#
+# Output: one `PASS <target>` or `FAIL <target>` line per target (a FAIL is followed by where its log is and the end of
+# it), or `no root test target references the change`.
+#   exit 0  nothing selected, or every selected target passed
+#   exit 1  a selected target failed
+#   exit 2  the check could not run: bad arguments, not a git worktree, a base-ref this repository does not have, git or
+#           grep unable to read the change, or a selected target in a tree with no Cargo.toml
+# velo-gate-run refuses to launch a gate on any exit but 0, unless VELO_SKIP_ROOT_TESTS=1.
+
+set -uo pipefail
+
+MAX_NAMES=40
+
+die() { printf 'velo-root-tests: ERROR: %s\n' "$1" >&2; exit 2; }
+usage() {
+  printf '%s\n' "usage: velo-root-tests [--list] <worktree> [<base-ref>]   (base-ref defaults to origin/master)" >&2
+  exit 2
+}
+
+LIST=0; WT=""; BASE=""; NPOS=0
+for a in "$@"; do
+  case "$a" in
+    --list) LIST=1 ;;
+    -h|--help) printf '%s\n' "usage: velo-root-tests [--list] <worktree> [<base-ref>]"; exit 0 ;;
+    -*) usage ;;
+    *)  NPOS=$((NPOS + 1))
+        case $NPOS in
+          1) WT="$a" ;;
+          2) BASE="$a" ;;
+          *) usage ;;
+        esac ;;
+  esac
+done
+[[ -n "$WT" ]] || usage
+BASE="${BASE:-origin/master}"
+[[ -d "$WT" ]] || die "$WT is not a directory"
+[[ "$(git -C "$WT" rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] || die "$WT is not a git worktree"
+git -C "$WT" rev-parse --verify --quiet "$BASE^{commit}" >/dev/null 2>&1 \
+  || die "base-ref $BASE is not in the repository of $WT (fetch it first)"
+
+# ---- what the PR changed ----------------------------------------------------------
+# --no-renames: a rename lists both paths, so the old file's stem still counts as a changed name.
+CHANGED=$(git -C "$WT" diff --no-renames --name-only "$BASE...HEAD") \
+  || die "git could not list the files changed in $BASE...HEAD of $WT"
+DIFF0=$(git -C "$WT" diff -U0 "$BASE...HEAD" -- src/) \
+  || die "git could not read the src/ diff of $BASE...HEAD in $WT"
+SRC_CHANGED=$(printf '%s\n' "$CHANGED" | grep '^src/' || true)
+ROOT_CHANGED=$(printf '%s\n' "$CHANGED" | grep -E '^tests/[^/]+\.rs$' || true)
+
+# The names a root target can mention: the stem of each changed src/ file, and the fn/struct/enum names the diff adds or
+# removes. A `+++`/`---` header is not a change, so it is not read.
+TERMS=""
+while IFS= read -r f; do
+  [[ -n "$f" ]] || continue
+  b=${f##*/}
+  TERMS="$TERMS${b%.*}"$'\n'
+  case "$b" in
+    mod.rs|lib.rs) d=${f%/*}; TERMS="$TERMS${d##*/}"$'\n' ;;
+  esac
+done <<<"$SRC_CHANGED"
+
+# The keyword must start a word: `ifn foo` and `myfn foo` name nothing. $NF is the name in each match.
+NAMES=$(printf '%s\n' "$DIFF0" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' \
+  | grep -oE '(^|[^A-Za-z0-9_])(fn|struct|enum)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*' | awk '{print $NF}' | awk '!seen[$0]++' || true)
+N_NAMES=$(printf '%s\n' "$NAMES" | grep -c . || true)
+NOTE=""
+if [[ $N_NAMES -gt $MAX_NAMES ]]; then
+  NOTE="note: $N_NAMES fn/struct/enum names changed; only the first $MAX_NAMES are matched"
+  NAMES=$(printf '%s\n' "$NAMES" | head -n "$MAX_NAMES")
+fi
+TERMS=$(printf '%s\n%s\n' "$TERMS" "$NAMES" | grep -v '^$' | awk '!seen[$0]++' || true)
+
+TERM_ARGS=(); HAVE_TERMS=0
+while IFS= read -r t; do
+  [[ -n "$t" ]] || continue
+  TERM_ARGS+=(-e "$t"); HAVE_TERMS=1
+done <<<"$TERMS"
+
+# ---- which root targets are selected ----------------------------------------------
+# tests/*.rs is the root only: the glob does not recurse, and mod.rs is the module list, not a target.
+SEL_T=(); SEL_R=()
+for f in "$WT"/tests/*.rs; do
+  [[ -f "$f" ]] || continue
+  b=${f##*/}
+  [[ "$b" == mod.rs ]] && continue
+  reasons=""
+  if [[ $HAVE_TERMS -eq 1 ]]; then
+    if HITS=$(grep -owF "${TERM_ARGS[@]}" "$f"); then
+      reasons="mentions $(printf '%s\n' "$HITS" | sort -u | paste -sd, -)"
+    else
+      rc=$?
+      [[ $rc -eq 1 ]] || die "grep could not read $f (exit $rc)"
+    fi
+  fi
+  if grep -qxF "tests/$b" <<<"$ROOT_CHANGED"; then
+    reasons="${reasons:+$reasons; }changed in this PR"
+  fi
+  if [[ -n "$reasons" ]]; then
+    SEL_T+=("${b%.rs}")
+    SEL_R+=("$reasons")
+  fi
+done
+N_SEL=${#SEL_T[@]}
+
+if [[ $LIST -eq 1 ]]; then
+  [[ -n "$NOTE" ]] && echo "$NOTE"
+  for ((i = 0; i < N_SEL; i++)); do printf '%s  (%s)\n' "${SEL_T[$i]}" "${SEL_R[$i]}"; done
+  [[ $N_SEL -gt 0 ]] || echo "no root test target references the change"
+  exit 0
+fi
+
+if [[ $N_SEL -eq 0 ]]; then
+  [[ -n "$NOTE" ]] && echo "$NOTE"
+  echo "no root test target references the change"
+  exit 0
+fi
+
+# ---- run them ---------------------------------------------------------------------
+[[ -f "$WT/Cargo.toml" ]] || die "$WT has no Cargo.toml, so its selected root test targets cannot be run"
+[[ -n "$NOTE" ]] && echo "$NOTE"
+echo "root test targets of $BASE...HEAD in $WT: $N_SEL selected"
+for ((i = 0; i < N_SEL; i++)); do printf '  %s  (%s)\n' "${SEL_T[$i]}" "${SEL_R[$i]}"; done
+LOGDIR=$(mktemp -d) || die "could not make a directory for the logs"
+FAILED=0
+for ((i = 0; i < N_SEL; i++)); do
+  t=${SEL_T[$i]}
+  log="$LOGDIR/$t.log"
+  if cargo nextest run --manifest-path "$WT/Cargo.toml" --no-default-features --test "$t" > "$log" 2>&1; then
+    echo "PASS $t"
+  else
+    rc=$?
+    echo "FAIL $t"
+    echo "     exit $rc, log: $log"
+    tail -n 15 "$log" | sed 's/^/     | /'
+    FAILED=1
+  fi
+done
+
+if [[ $FAILED -eq 1 ]]; then
+  echo "velo-root-tests: FAILED — logs kept in $LOGDIR"
+  exit 1
+fi
+rm -rf "$LOGDIR"
+echo "velo-root-tests: all $N_SEL selected target(s) passed"
+exit 0

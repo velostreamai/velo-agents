@@ -46,6 +46,9 @@ export VELO_SECOND_OPINION=0
 # These suites exercise the SONNET route's prompt flow (a prompt written, ONE launch line); the script's own
 # default is the free tier, so the route is pinned here rather than inherited from the environment.
 export VELO_CHECK_CODE=sonnet
+# The root-test hook (D1) would run velo-root-tests on the PR's worktree and cargo for its targets; this suite has neither.
+# tests/test_root_tests.sh is where the hook is pinned.
+export VELO_SKIP_ROOT_TESTS=1
 GATE_DIR="$VELO_STATE/gate/$TPR"
 STUB_DIR="$TMPD/stub"; export STUB_DIR
 # The run step goes through a velo-task job (#31 part B). A fake velo-task runs the job
