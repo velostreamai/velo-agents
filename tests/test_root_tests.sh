@@ -326,7 +326,8 @@ sc_b_usage() {
   [[ $RC -eq 2 ]];                                    sc_check B2-a-third-argument-exits-2 $?
   run_root --bogus "$FX"
   [[ $RC -eq 2 ]];                                    sc_check B3-an-unknown-flag-exits-2 $?
-  run_root "$TMPD/notgit"
+  # The runner's temp dir can sit inside a checkout: stop git from walking up to it.
+  GIT_CEILING_DIRECTORIES="$TMPD" run_root "$TMPD/notgit"
   [[ $RC -eq 2 ]];                                    sc_check B4-a-directory-that-is-no-worktree-exits-2 $?
   out_has "is not a git worktree";                    sc_check B4-and-says-so $?
   run_root "$FX" nope/none
