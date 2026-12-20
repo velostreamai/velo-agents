@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — the live `velo-repo-lib.sh` carried a `VELO_BASE_BRANCH` override the repo did not, so `install.sh` would have silently removed it
+
+The live copy had an override (cut the worktree from an integration branch instead of master) edited in by hand and never committed; the next `install.sh` would have overwritten it and broken integration-branch dispatches without any error. The repo now carries it: `VELO_BASE_BRANCH` unset means master as before.
+
 ### Changed — the Codex gate leg runs at reasoning effort `medium` by default (`VELO_CODEX_EFFORT` overrides)
 
 A Codex gate round took 45 to 90 minutes, and a four-round PR cost about three hours of waiting. The leg inherited `model_reasoning_effort = "high"` from the user's global `~/.codex/config.toml`, which also made every gate follow the effort the user picked for interactive work. `velo-pr-gate` now passes `-c model_reasoning_effort=${VELO_CODEX_EFFORT:-medium}` on both launch paths (`--exec` and read-only). Set `VELO_CODEX_EFFORT=high` for a large src diff.
