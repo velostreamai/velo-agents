@@ -10,6 +10,15 @@ Newest first.
 
 A signal ended only the wrapper. Codex, the check-code and spec legs and the second opinion are launched detached by `velo-pr-gate` and recorded in `<log>.pid`, and nothing stopped them: after a signal they kept running, the gate lock stayed held for them, and the next round was refused with `a gate is already running` until they finished on their own. Now TERM, INT and HUP stop the round: its own children; every recorded runner whose command line is a gate runner, with its children (`sh -c "… codex review …"` forks Codex, so a TERM to the `sh` alone leaves Codex running); and the lock holder when it is this PR's `velo-pr-gate`, after which the lock is removed. A pid that is not a gate runner, and a lock held by anything else, are left alone and named in the output. The second opinion is reaped by the EXIT trap, as on any exit. The exit status is 143, 130 or 129. `VELO_GATE_STOP_GRACE` (default 5 s) is the grace between TERM and KILL. The run step's poll is backgrounded, so a signal there acts at once. Known gap: `velo-task cancel` stops the Vanth job, which is `velo-pr-gate` and has no signal handler, so it never reaches this wrapper.
 
+||||||| 6ba3a55
+### Fixed — the live `velo-repo-lib.sh` carried a `VELO_BASE_BRANCH` override the repo did not, so `install.sh` would have silently removed it
+
+The live copy had an override (cut the worktree from an integration branch instead of master) edited in by hand and never committed; the next `install.sh` would have overwritten it and broken integration-branch dispatches without any error. The repo now carries it: `VELO_BASE_BRANCH` unset means master as before.
+
+### Added — `velo-root-tests`: the root test targets a PR's change can break run before its gates launch (PR 3317)
+
+`./run-commit.sh --fast` runs the lib and unit tests and `--test mod`, not the root `tests/*.rs` targets. PR 3317 changed code one of them exercises, passed every gate, and failed CI on that target. `velo-root-tests <worktree> [<base-ref>]` runs, one at a time, each root target that mentions a name the PR's `src/` changes touch (the stem of a changed file, or a fn, struct or enum the diff adds or removes; a rename counts both names; the first 40 names) and each root target the PR itself changed. `velo-gate-run` runs it before it launches a round and **refuses the round on any failure, or when the check cannot run** (exit 2). `VELO_SKIP_ROOT_TESTS=1` skips the check, and the output says it was skipped. `velo-root-tests --list` prints the selection and runs nothing.
+
 ### Changed — the Codex gate leg runs at reasoning effort `medium` by default (`VELO_CODEX_EFFORT` overrides)
 
 A Codex gate round took 45 to 90 minutes, and a four-round PR cost about three hours of waiting. The leg inherited `model_reasoning_effort = "high"` from the user's global `~/.codex/config.toml`, which also made every gate follow the effort the user picked for interactive work. `velo-pr-gate` now passes `-c model_reasoning_effort=${VELO_CODEX_EFFORT:-medium}` on both launch paths (`--exec` and read-only). Set `VELO_CODEX_EFFORT=high` for a large src diff.
@@ -249,7 +258,6 @@ live checkout; master moved between two runs, the prompt went from 53,135 to
 39,273 tokens, and a 6-bit model was compared against 4-bit baselines taken on a
 different prompt. The results themselves lived only in a scratch directory.
 
-||||||| 5087dd1f8
 ### Added — the haiku worker tier (#2423)
 
 `worker:haiku` routes to `velo-haiku` on `anthropic/claude-haiku-5.5` ($0.10/M
