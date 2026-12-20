@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Added — a `bench` gate leg: a hot-path PR cannot pass without bench evidence in its body
+
+**Prevents:** a hot-path regression reaching `main` because only a human thought to measure it (#3311: a per-row SUM screen cost +13.9% and was caught by eye). `velo-gate --plan` now lists `bench` whenever the diff touches `src/velostream/sql/execution/` or `src/velostream/datasource/`, and `--pass` refuses until the PR body has a `## Bench` section with a table holding a row for 10 and for 100 rows-per-record and an `instructions` column, naming whichever item is missing. The leg is not dispatched to a model. The only way past is the existing `velo-gate-finish --waive bench='<reason>' --approved-by '<who>'`. Other PRs and docs-only PRs are unaffected. `velo-pr-gate --plan` lists the leg. `tests/test_gate_bench_leg.sh` pins it (9 mutation proofs).
+
 ### Added — pre-gate sweep items 7 (hot-path shape) and 8 (bench before push)
 
 **Prevents:** per-row first drafts on hot paths. On #3311 the pinned SUM-overflow design screened every row; the first columnar version cost +13.9% at 10 rows per record and was caught only by a human asking whether it was batch-native and hoisted. Every worker brief now carries a per-batch clearing test, an exact per-row path only on failure, hoisted batch-constants, and a 10/100-row bench (instructions retired and wall, median of 5) with a stop threshold. The orchestrator checks a hot-path design against the same items before dispatch.

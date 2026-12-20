@@ -240,6 +240,7 @@ if [[ "$SCOPE" == "--plan" ]]; then
     echo "  check-code   -> $CHECK_CODE_BY via OpenRouter, ADVISORY — Codex's code-review is the gating leg (needs the brief's ATTACK section filled in)"
   fi
   [[ $NEEDS_SPEC   -eq 1 ]] && echo "  check-spec   -> velo-local"
+  grep -qE '^ *- bench ' <<<"$PLAN_GATES" && echo "  bench        -> not dispatched: velo-gate --pass reads the PR body's '## Bench' table (10 and 100 rows-per-record, instructions column)"
   [[ $NEEDS_REVIEW -eq 1 ]] && echo "  code-review  -> codex review (needs the brief's ATTACK section filled in)"
   [[ $NEEDS_REVIEW -eq 1 && "${VELO_SECOND_OPINION:-1}" == "1" ]] && \
     echo "  second-opinion -> velo-local, same brief, non-blocking"

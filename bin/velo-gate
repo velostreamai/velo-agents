@@ -219,6 +219,38 @@ count_acceptance_bars() {
 # a change to how every run behaves, and scored 0 under a bin|rules-only rule.
 TOUCHES_ORCH=$(grep -cE "$GATE_ORCH_RE" <<<"$FILES" || true)   # which paths those are depends on the repo (velo-repo-lib.sh)
 
+# A hot-path change needs bench evidence in the PR body: #3311 added a per-row SUM screen that cost
+# +13.9% and only a human noticed. The evidence is a `## Bench` section holding a table with a row for
+# 10 and for 100 rows-per-record and an `instructions` column. The leg is not dispatched to a model;
+# --pass reads the body, and only a waiver (velo-gate-finish --waive bench=...) stands in for it.
+BENCH_PATH_RE='^src/velostream/(sql/execution|datasource)/'
+TOUCHES_HOT=$(grep -cE "$BENCH_PATH_RE" <<<"$FILES" || true)
+BODY=$(jq -r '.body // ""' <<<"$META")
+bench_missing() {   # -> prints what the PR body's bench section lacks; empty when it is complete
+  awk '
+    { sub(/\r$/, "") }
+    /^#+[ \t]*[Bb][Ee][Nn][Cc][Hh][ \t]*$/ && !inb { inb=1; sec=1; next }
+    inb && /^#+[ \t]/ { inb=0 }
+    inb && /^[ \t]*\|/ {
+      line=$0
+      if (line ~ /^[ \t]*\|[ \t:|-]+\|?[ \t]*$/) next
+      n++
+      if (n == 1) { if (tolower(line) ~ /instructions/) instr=1; next }
+      split(line, c, "|"); first=c[2]
+      if (first ~ /(^|[^0-9.])10([^0-9]|$)/) r10=1
+      if (first ~ /(^|[^0-9.])100([^0-9]|$)/) r100=1
+    }
+    END {
+      if (!sec) { print "a `## Bench` section"; exit }
+      if (!n) { print "a table under `## Bench`"; exit }
+      m=""
+      if (!instr) m = m "an `instructions` column; "
+      if (!r10)   m = m "a row for 10 rows-per-record; "
+      if (!r100)  m = m "a row for 100 rows-per-record; "
+      print m
+    }' <<<"$BODY"
+}
+
 NEED=()
 build_need() {   # -> NEED; returns 1 (BARS_UNREADABLE / BARS_ERR set) when a linked issue could not be read
   NEED=()
@@ -247,6 +279,9 @@ build_need() {   # -> NEED; returns 1 (BARS_UNREADABLE / BARS_ERR set) when a li
   # ($0), so there is no saving in leaving it out.
   if [[ $REPO_IS_DEFAULT -eq 1 && "$TOUCHES_SRC" -gt 0 && "$TITLE" =~ ^\[#[0-9]+\] && "${NEED[*]}" != *check-spec* ]]; then
     NEED+=("check-spec   (parent-tracked PR: the pinned brief's bars are verified; velo-local, free)")
+  fi
+  if [[ "$TOUCHES_HOT" -gt 0 ]]; then
+    NEED+=("bench        (hot path touched: $TOUCHES_HOT file(s) under sql/execution or datasource; PR body needs a '## Bench' table with 10 and 100 rows-per-record and an instructions column)")
   fi
   return 0
 }
@@ -381,8 +416,14 @@ case "$MODE" in
         while read -r rn rs; do
           [[ "$rn" == "$gname" && -n "$rs" && "$HEAD" == "$rs"* ]] && have=1
         done <<<"$WAIVERS"
+        why=""
+        if [[ "$gname" == "bench" && $have -eq 0 ]]; then
+          why=$(bench_missing)
+          [[ -z "$why" ]] && have=1
+        fi
         [[ $have -eq 1 ]] || MISSING="$MISSING
-    $gname  (planned: ${need#* })"
+    $gname  (planned: ${need#* })${why:+
+      missing from the PR body: $why}"
       done
       [[ -z "$MISSING" ]] \
         || die "refusing to mark passed: head is $SHORT, and a planned gate has no report at head:$MISSING
