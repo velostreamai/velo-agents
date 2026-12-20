@@ -510,6 +510,76 @@ gate_track_detached() {  # $1 = pid, $2 = log path (pid persisted to $2.pid)
 }
 # <<< velo-gate-track-pid
 
+# ---- TERM, INT and HUP stop what this script launched ---------------------------
+#
+# `velo-task cancel` (and Ctrl-C, and a closed session) signal THIS script while --wait holds it. The
+# runners it launched with `nohup … &` are not in its process group's way: they outlive it, and a
+# cancelled gate kept burning Codex tokens with no one waiting. On a signal this stops every runner
+# recorded in <log>.pid (review, code, spec and the second opinion) whose command line is a gate
+# runner, with its children (`sh -c "… codex review …"` forks Codex; a TERM to the sh alone leaves it
+# running), TERM first and KILL after VELO_GATE_STOP_GRACE seconds (default 5), then exits 143, 130
+# or 129. The EXIT trap above removes the lock. A pid that is not a gate runner is left alone and
+# named. velo-gate-run stops the same set when the signal reaches it instead (same command-line rule).
+# >>> velo-pr-gate-stop (extracted verbatim by tests/test_pr_gate_cancel.sh)
+PRG_STOP_GRACE="${VELO_GATE_STOP_GRACE:-5}"
+[[ "$PRG_STOP_GRACE" =~ ^[0-9]+$ ]] || die "VELO_GATE_STOP_GRACE must be a whole number of seconds, got '$PRG_STOP_GRACE'"
+prg_cmd()   { ps -ww -o command= -p "$1" 2>/dev/null || true; }
+prg_alive() { local st; st=$(ps -o stat= -p "$1" 2>/dev/null) || return 1; [[ -n "$st" && "$st" != Z* ]]; }
+prg_is_runner() {
+  case "$1" in
+    *"codex review"*|*velo-openrouter-agent*|*velo-openai-agents-runner*|*"claude -p"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+PRG_STOP_LIST=""
+prg_add_tree() {   # <pid>: it and its descendants onto PRG_STOP_LIST as "pid|command", parents first
+  local c
+  case $'\n'"$PRG_STOP_LIST" in *$'\n'"$1|"*) return 0 ;; esac
+  PRG_STOP_LIST="$PRG_STOP_LIST$1|$(prg_cmd "$1")"$'\n'
+  for c in $(pgrep -P "$1" 2>/dev/null); do prg_add_tree "$c"; done
+}
+prg_stop_launched() {
+  local f pid cmd line deadline alive
+  PRG_STOP_LIST=""
+  for f in "$GATE_DIR"/*.log.pid; do
+    [[ -f "$f" ]] || continue
+    pid=$(tr -d '[:space:]' < "$f" 2>/dev/null)
+    [[ "$pid" =~ ^[0-9]+$ ]] || { warn "$f does not hold a pid: '$pid' — nothing stopped"; continue; }
+    prg_alive "$pid" || continue
+    cmd=$(prg_cmd "$pid")
+    if prg_is_runner "$cmd"; then
+      prg_add_tree "$pid"
+    else
+      warn "pid $pid from $f is not a gate runner ('${cmd:0:80}') — left alone"
+    fi
+  done
+  while IFS= read -r line; do
+    pid="${line%%|*}"; [[ -n "$pid" ]] && prg_alive "$pid" && kill -TERM "$pid" 2>/dev/null
+  done <<<"$PRG_STOP_LIST"
+  deadline=$((SECONDS + PRG_STOP_GRACE))
+  while :; do
+    alive=""
+    while IFS= read -r line; do pid="${line%%|*}"; [[ -n "$pid" ]] && prg_alive "$pid" && alive=1; done <<<"$PRG_STOP_LIST"
+    [[ -n "$alive" && $SECONDS -lt $deadline ]] || break
+    sleep 0.1
+  done
+  while IFS= read -r line; do
+    pid="${line%%|*}"; [[ -n "$pid" ]] && prg_alive "$pid" || continue
+    if [[ "$(prg_cmd "$pid")" == "${line#*|}" ]]; then kill -KILL "$pid" 2>/dev/null
+    else warn "pid $pid is no longer the process it was — not killed"; fi
+  done <<<"$PRG_STOP_LIST"
+}
+prg_on_signal() {   # <signal name> <exit status>
+  trap '' TERM INT HUP   # a second signal must not re-enter the stop and exit before the first one has finished
+  warn "$1: stopping the gate processes this run launched"
+  prg_stop_launched
+  exit "$2"
+}
+trap 'prg_on_signal TERM 143' TERM
+trap 'prg_on_signal INT 130' INT
+trap 'prg_on_signal HUP 129' HUP
+# <<< velo-pr-gate-stop
+
 # The second opinion's throwaway worktree: a detached checkout of the head this gate reviews ($HEAD), made fresh for each
 # launch at $SO_WT, with the PR worktree it was cut from recorded in $SO_SRC, which velo-gate-run reads to remove it. A
 # stale one at $SO_WT, left by a round that was not reaped, goes first. Returns 1 when the leg must be SKIPPED. The leg is

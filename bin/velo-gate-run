@@ -391,6 +391,7 @@ gate_stop_round() {   # what a signal stops, in the order the block above gives
   fi
 }
 gate_on_signal() {   # <signal name> <exit status>
+  trap '' TERM INT HUP   # a second signal must not re-enter the stop and exit before the first one has finished
   warn "$1: stopping this round's gate processes"
   gate_stop_round
   exit "$2"

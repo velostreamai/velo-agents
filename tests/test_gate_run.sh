@@ -1631,10 +1631,10 @@ sc_signal_acts_during_the_poll() {   # the poll is waited on in the background, 
   SC_FAILS=""
   reset
   : > "$STUB_DIR/hold"; : > "$STUB_DIR/hold.lock"
-  sig_launch 5 "$TPR" "$SCOPE"
-  if sig_await_ready && sig_await_poll 5; then
+  sig_launch 20 "$TPR" "$SCOPE"
+  if sig_await_ready && sig_await_poll 20; then
     kill -TERM "$SIG_PID"
-    sig_wait_exit 3;                                     sc_check exits-within-3s-not-after-the-5s-poll $?
+    sig_wait_exit 3;                                     sc_check exits-within-3s-not-after-the-20s-poll $?
     [[ "$SIG_RC" == 143 ]];                              sc_check exits-143 $?
   fi
   sig_kill_all

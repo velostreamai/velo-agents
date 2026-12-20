@@ -173,6 +173,7 @@ echo "── --wait / detached-work enforcement ──────────�
 suite test_require_wait_hook.sh bash "$HERE/test_require_wait_hook.sh"
 suite test_dispatch_wait.sh bash "$HERE/test_dispatch_wait.sh"
 suite test_pr_gate_wait.sh bash "$HERE/test_pr_gate_wait.sh"
+suite test_pr_gate_cancel.sh bash "$HERE/test_pr_gate_cancel.sh"
 suite test_pr_gate_launch.sh bash "$HERE/test_pr_gate_launch.sh"
 echo
 echo "── velo-task guard hooks (vanth prune/restore, pgrep wait loops) ──"
