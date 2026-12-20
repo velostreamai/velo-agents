@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Fixed — the scope-copy race proof (velo-agents#50) went green on a loaded runner, and a merge to `main` could cancel the previous merge's CI run
+
+**Prevents:** a red `main` read as a flake, and merged combinations (#53 + #54 + #56) going untested. The race harness's barrier gave a slow second round 10 s to arrive; past that the first round published alone and the mutant looked correct. The barrier now waits 60 s (it costs nothing when both arrive). `ci.yml` cancels in-progress runs only for pull requests, so every push to `main` runs to the end.
+
 ### Fixed — `velo-task cancel` of a gate stopped the job but left its Codex and reviewer runners running; and `main` CI was red after #53, #54 and #56 merged
 
 **Prevents:** a cancelled gate burning Codex and OpenRouter tokens with nobody waiting. `velo-pr-gate` now traps TERM, INT and HUP and stops every runner recorded in `<log>.pid` (and its children) whose command line is a gate runner, TERM then KILL after `VELO_GATE_STOP_GRACE`, exiting 143, 130 or 129. A second signal while stopping is ignored in both `velo-pr-gate` and `velo-gate-run`, so it cannot exit before the first has removed the lock. `tests/test_pr_gate_cancel.sh` pins it (5 mutation proofs). CI: `test_second_opinion_isolation.sh` now skips the root-test hook (its fixtures have no `origin/master`); the poll-signal proof uses a 20 s poll so a loaded runner cannot make the mutant look green.

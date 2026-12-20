@@ -1755,7 +1755,7 @@ last=""; tmp=""; for a in "$@"; do tmp="$last"; last="$a"; done
 if [[ "$last" == */scope.*.md ]]; then
   : > "$RACE_DIR/arrived.$$"
   n=0
-  while [[ $(ls "$RACE_DIR" | grep -c '^arrived\.') -lt 2 && $n -lt 200 ]]; do sleep 0.05; n=$((n + 1)); done
+  while [[ $(ls "$RACE_DIR" | grep -c '^arrived\.') -lt 2 && $n -lt 1200 ]]; do sleep 0.05; n=$((n + 1)); done
   if mkdir "$RACE_DIR/first" 2>/dev/null; then
     printf '%s\n' "$tmp" > "$RACE_DIR/first.tmp"
     /bin/ln "$@"; rc=$?
@@ -1763,9 +1763,9 @@ if [[ "$last" == */scope.*.md ]]; then
     exit $rc
   fi
   n=0
-  while [[ ! -e "$RACE_DIR/done" && $n -lt 200 ]]; do sleep 0.05; n=$((n + 1)); done
+  while [[ ! -e "$RACE_DIR/done" && $n -lt 1200 ]]; do sleep 0.05; n=$((n + 1)); done
   n=0
-  while [[ -e "$(cat "$RACE_DIR/first.tmp")" && $n -lt 200 ]]; do sleep 0.05; n=$((n + 1)); done
+  while [[ -e "$(cat "$RACE_DIR/first.tmp")" && $n -lt 1200 ]]; do sleep 0.05; n=$((n + 1)); done
 fi
 exec /bin/ln "$@"
 EOF
