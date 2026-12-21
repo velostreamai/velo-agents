@@ -22,7 +22,8 @@ mkdir -p "$TMPD/bin" "$TMPD/tmp"
 export TMPDIR="$TMPD/tmp" VELO_STATE="$TMPD/state" PATH="$TMPD/bin:$PATH"
 PR=913247
 HEAD_SHA="3333333333333333333333333333333333333333"; H9="${HEAD_SHA:0:9}"
-export STUB_COMMENTS_JSON="$TMPD/comments.json" STUB_META="$TMPD/meta.json" STUB_EDITS="$TMPD/edits.txt"
+export STUB_COMMENTS_JSON="$TMPD/comments.json" STUB_META="$TMPD/meta.json" STUB_EDITS="$TMPD/edits.txt" STUB_DIFF="$TMPD/pr.diff"
+: > "$STUB_DIFF"
 
 cat > "$TMPD/bin/gh" <<'STUB'
 #!/bin/bash
@@ -33,6 +34,7 @@ case "$1 $2" in
       *"--json comments"*) jq -r "$(jqexpr "$@")" <<<"{\"comments\": $(cat "$STUB_COMMENTS_JSON")}"; exit $? ;;
       *"--json headRefOid,labels"*) cat "$STUB_META"; exit 0 ;;
     esac ;;
+  "pr diff") [[ -n "${STUB_DIFF_FAIL:-}" ]] && exit 1; cat "$STUB_DIFF"; exit 0 ;;
   "pr edit") printf '%s\n' "$*" >> "$STUB_EDITS"; exit 0 ;;
 esac
 exit 0
@@ -70,6 +72,19 @@ checks() {
   has "$TMPD/gate.out" "- bench" || echo "FAILED: plan lacks bench for a hot-path diff"
   set_pr '[{"path":"src/velostream/datasource/file/reader.rs"}]' "$GOOD"; run_gate "$B" --plan
   has "$TMPD/gate.out" "- bench" || echo "FAILED: plan lacks bench for a datasource diff"
+  # per-file diff: comment-only does not plan bench; code and mixed do; an unreadable diff does
+  local HF='[{"path":"src/velostream/datasource/iceberg/changelog/emit.rs"}]'
+  set_pr "$HF" "$GOOD"
+  mkdiff() { printf 'diff --git a/src/velostream/datasource/iceberg/changelog/emit.rs b/src/velostream/datasource/iceberg/changelog/emit.rs\nindex 1..2 100644\n--- a/src/velostream/datasource/iceberg/changelog/emit.rs\n+++ b/src/velostream/datasource/iceberg/changelog/emit.rs\n@@ -1,3 +1,3 @@\n context\n%s\n' "$1" > "$STUB_DIFF"; }
+  mkdiff $'-/// old doc\n+/// new doc\n+\n+    // note'; run_gate "$B" --plan
+  has "$TMPD/gate.out" "- bench" && echo "FAILED: comment-only change planned bench"
+  mkdiff $'-let a = 1;\n+let a = 2;'; run_gate "$B" --plan
+  has "$TMPD/gate.out" "- bench" || echo "FAILED: code change did not plan bench"
+  mkdiff $'-/// old doc\n+/// new doc\n+let b = 3;'; run_gate "$B" --plan
+  has "$TMPD/gate.out" "- bench" || echo "FAILED: mixed change did not plan bench"
+  mkdiff $'+/// new doc'; STUB_DIFF_FAIL=1 run_gate "$B" --plan
+  has "$TMPD/gate.out" "- bench" || echo "FAILED: unreadable diff did not plan bench"
+  : > "$STUB_DIFF"
   set_pr "$COLD" "$GOOD"; run_gate "$B" --plan
   has "$TMPD/gate.out" "bench" && echo "FAILED: plan has bench for a non-hot-path diff"
   set_pr "$DOCS" "$GOOD"; run_gate "$B" --plan
@@ -125,6 +140,8 @@ open(p,'w').write(s.replace(a,r))" "$d/velo-gate" "$2" "$3"; then fail "MUTATION
 }
 proof "the plan includes bench for a hot-path diff" 'if [[ "$TOUCHES_HOT" -gt 0 ]]; then' 'if false; then'
 proof "bench is not planned for other diffs" "BENCH_PATH_RE='^src/velostream/(sql/execution|datasource)/'" "BENCH_PATH_RE='^src/'"
+proof "a comment-only change is not hot" '/^\/\// || l ~ /^\/\*/ || l ~ /^\*/) next' '/^$/) next'
+proof "an unreadable diff keeps bench planned" 'then printf '"'"'%s\n'"'"' "$cands"; return 0; fi' 'then return 0; fi'
 proof "--pass refuses a body with no ## Bench section" 'if (!sec) { print "a `## Bench` section"; exit }' 'if (!sec) { exit }'
 proof "--pass refuses a table with no 10 row" 'if (!r10)   m = m' 'if (0)   m = m'
 proof "--pass refuses a table with no 100 row" 'if (!r100)  m = m' 'if (0)  m = m'
