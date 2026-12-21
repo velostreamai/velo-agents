@@ -32,7 +32,7 @@ function flush(   l, t) {
   t = l; sub(/^[ \t]+/, "", t)
   if (t ~ /^#/) return
   if (l ~ /(^[ \t]*\(?|\$\(|[;&|`{]|(^|[ \t])(then|else|do|if|while|until|!)[ \t])[ \t]*(timeout[ \t]+[0-9a-zA-Z_.${}]+[ \t]+)?(command[ \t]+)?gh[ \t]+(pr|issue|repo|api|run|label|release|search)[ \t]/ \
-      && (all || l !~ /--repo|[ \t]-R[ \t]|gh[ \t]+repo[ \t]+view[ \t]+"\$REPO"/))
+      && (all || l !~ /--repo|[ \t]-R[ \t]|gh[ \t]+repo[ \t]+view[ \t]+"\$REPO"|gh[ \t]+api[ \t]+graphql.*-f[ \t]+owner="\$\{REPO%%\/\*\}"/))
     printf "%s:%d: %s\n", FILENAME, start, substr(t, 1, 110)
 }
 {
@@ -560,8 +560,24 @@ t_ftp_skipped() {   # fail_to_pass reads Velostream's sidecars: for another repo
 }
 
 # ---- the checks ------------------------------------------------------------------------------------------------------
+# The host's own workers must not show in the sandbox's process table: one running on the machine that runs the suite
+# made this suite fail for a reason that has nothing to do with the code under test.
+t_host_ps_isolated() {
+  local out
+  decoy "velo-openrouter-agent-sdk.py --cwd /host/elsewhere/velostream-1" || return 1   # named like a worker, outside the sandbox
+  out=$(env PATH="$T/stub:$PATH" ps -axww -o pid=,command=)
+  if grep -qF -- "/host/elsewhere/velostream-1" <<<"$out"; then
+    echo "FAILED: the sandbox's ps showed a process from outside it" >&2; kill_decoys; return 1
+  fi
+  decoy "velo-openrouter-agent-sdk.py --cwd $T/inside" || return 1                       # one of the sandbox's own
+  out=$(env PATH="$T/stub:$PATH" ps -axww -o pid=,command=)
+  kill_decoys
+  grep -qF -- "$T/inside" <<<"$out" || { echo "FAILED: the sandbox's ps hid its own stand-in process" >&2; return 1; }
+}
+
 echo "== which repo: the source"
 check "the default repo is spelled once, in bin/velo-repo-lib.sh" t_literal_once
+check "a worker running on the host is not in the sandbox's process table" t_host_ps_isolated
 check "every gh command names the repo" t_gh_calls_static
 check "every state path under the per-number dirs carries the repo's suffix" t_state_paths_static
 echo "== which repo: what repo_init decides"

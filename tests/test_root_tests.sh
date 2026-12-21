@@ -520,7 +520,7 @@ prove_root "A12 at most 40 names are matched" sc_a_cap 'MAX_NAMES=40' 'MAX_NAMES
 prove_root "R a failing target fails the run" sc_r_run_fail '    FAILED=1' '    FAILED=0'
 prove_root "B2 a third argument is refused" sc_b_usage '          *) usage ;;' '          *) : ;;'
 prove_run "H the root targets are checked before the gate launches" sc_h1_failing_root_target_refuses_the_round \
-  $'\nroot_tests_gate\n' $'\n'
+  $'\n[[ -n "$ONLY" ]] || root_tests_gate\n' $'\n'
 prove_run "H a failing root target refuses the round (die, not warn)" sc_h1_failing_root_target_refuses_the_round \
   'die "the root test targets of #$PR did not pass' 'warn "the root test targets of #$PR did not pass'
 prove_run "H the failing exit status is read" sc_h1_failing_root_target_refuses_the_round \

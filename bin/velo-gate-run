@@ -2,6 +2,7 @@
 # velo-gate-run — run one PR gate round end to end and leave Codex's verdict on disk.
 #
 #   velo-gate-run <pr> <scope-file> [--check-code-by sonnet|opus|deepseek|haiku|glm|free]
+#   velo-gate-run <pr> <scope-file> --only check-spec          re-run ONLY the check-spec leg
 #
 # The hand-run sequence, as one command:
 #
@@ -66,8 +67,18 @@
 # on the first attempt: retrying those would only repeat them. The task job and
 # its poll: VELO_GATE_TASK_TIMEOUT (default 7200s), VELO_GATE_POLL (default 15s).
 #
+# The check-spec leg (a local model) sometimes ends in a context-summary dump instead of a report: its
+# spec.log then has no line starting `# /check-spec`. That leg is FAILED — the Next block says so and the
+# round exits non-zero — and `--only check-spec` re-runs it alone (velo-pr-gate --only check-spec), without
+# Codex, check-code or the brief, keeping the round's gated.sha and the other legs' files.
+#
+# The curated inputs are written for you: codex-verdict.md (Codex's last message) and, from a spec.log that
+# has the report, check-spec-report.md (the last `# /check-spec` line to the end, minus lines that start with
+# a `20YY-MM-DD` log timestamp), both in $VELO_STATE/gate/<pr>/. The Next block prints the velo-gate-finish
+# command naming them. Nothing about what velo-gate-finish posts changes.
+#
 # Exit 0: the round ran and the verdict file is written (or nothing needed
-# gating). Non-zero: it did not, and the output says why.
+# gating). Non-zero: it did not, or the check-spec leg failed; the output says why.
 
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,7 +96,7 @@ ok()   { printf '\033[32m  ok\033[0m %s\n' "$1"; }
 warn() { printf '\033[33mwarn:\033[0m %s\n' "$1" >&2; }
 
 usage() {
-  die "usage: velo-gate-run <pr> <scope-file> [--check-code-by sonnet|opus|deepseek|haiku|glm|free]
+  die "usage: velo-gate-run <pr> <scope-file> [--check-code-by sonnet|opus|deepseek|haiku|glm|free] [--only check-spec]
   The scope file must carry a '## ATTACK' section: its body becomes the review
   brief's ATTACK. Launch with run_in_background: true — it blocks for the review."
 }
@@ -94,18 +105,26 @@ PR="${1:-}"; SCOPE="${2:-}"
 [[ "$PR" =~ ^[0-9]+$ ]] || usage
 [[ -n "$SCOPE" ]] || usage
 shift 2
-PASS=()
+PASS=(); ONLY=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --only)
+      [[ $# -ge 2 ]] || die "--only needs a value: check-spec"
+      ONLY="$2"; shift 2 ;;
+    --only=*) ONLY="${1#--only=}"; shift ;;
     --check-code-by)
       [[ $# -ge 2 ]] || die "--check-code-by needs a value: sonnet | opus | deepseek | haiku | glm | free"
       PASS+=(--check-code-by "$2"); shift 2 ;;
     --check-code-by=*)
       PASS+=("$1"); shift ;;
     *) die "unknown argument: $1
-  usage: velo-gate-run <pr> <scope-file> [--check-code-by sonnet|opus|deepseek|haiku|glm|free]" ;;
+  usage: velo-gate-run <pr> <scope-file> [--check-code-by sonnet|opus|deepseek|haiku|glm|free] [--only check-spec]" ;;
   esac
 done
+case "$ONLY" in
+  ""|check-spec) ;;
+  *) die "--only takes 'check-spec', got '$ONLY'" ;;
+esac
 # velo-pr-gate validates the route too, but a bad one should fail before the first
 # step, not after the plan has been read.
 if [[ ${#PASS[@]} -gt 0 ]]; then
@@ -678,10 +697,13 @@ if grep -q 'none —' <<<"$PLAN_GATES"; then
 fi
 NEEDS_REVIEW=0
 grep -q 'code-review' <<<"$PLAN_GATES" && NEEDS_REVIEW=1
+if [[ -n "$ONLY" ]]; then
+  grep -q 'check-spec' <<<"$PLAN_GATES" || die "--only check-spec: the plan for #$PR has no check-spec gate"
+fi
 
 # ---- 2 + 3. the brief, and its ATTACK section ----------------------------------
 BRIEF="$GATE_DIR/review-brief.md"
-if [[ $NEEDS_REVIEW -eq 1 ]]; then
+if [[ $NEEDS_REVIEW -eq 1 && -z "$ONLY" ]]; then
   echo
   echo "── 2/5 brief ──"
   run_gate_step brief "$SCOPE" --brief-only ${PASS[@]+"${PASS[@]}"} \
@@ -791,7 +813,7 @@ root_tests_gate() {
   fi
   ok "root test targets: nothing failed (in $wt_path, against $WT_BASE_REF)"
 }
-root_tests_gate
+[[ -n "$ONLY" ]] || root_tests_gate
 
 # ---- 4. run the gates ------------------------------------------------------------
 #
@@ -799,22 +821,25 @@ root_tests_gate
 # overwrites the log on a successful dispatch, but a run that dispatches nothing
 # (codex missing, an empty range) leaves the old one in place — and an old log with
 # a dead pid reads, to everything downstream, as a finished review of THIS run.
-for f in review.log codex-verdict.md; do
-  [[ -e "$GATE_DIR/$f" ]] && mv -f "$GATE_DIR/$f" "$GATE_DIR/$f.prev"
-done
-rm -f "$GATE_DIR/review.log.pid"
+# A one-leg re-run leaves Codex's files and the second opinion alone: it re-runs neither.
+if [[ -z "$ONLY" ]]; then
+  for f in review.log codex-verdict.md; do
+    [[ -e "$GATE_DIR/$f" ]] && mv -f "$GATE_DIR/$f" "$GATE_DIR/$f.prev"
+  done
+  rm -f "$GATE_DIR/review.log.pid"
 
-# A previous round's second opinion is reviewing a brief this round replaces, and
-# velo-pr-gate is about to truncate the log it writes to.
-reap_second_opinion 0
-# From here on, however this exits, the second opinion does not outlive it.
-trap 'reap_second_opinion 0' EXIT
+  # A previous round's second opinion is reviewing a brief this round replaces, and
+  # velo-pr-gate is about to truncate the log it writes to.
+  reap_second_opinion 0
+  # From here on, however this exits, the second opinion does not outlive it.
+  trap 'reap_second_opinion 0' EXIT
+fi
 
 echo
 echo "── 4/5 gates ──"
-run_gate_task "$SCOPE" --exec --wait ${PASS[@]+"${PASS[@]}"} \
+run_gate_task "$SCOPE" --exec --wait ${ONLY:+--only "$ONLY"} ${PASS[@]+"${PASS[@]}"} \
   || die "velo-pr-gate failed (exit $STEP_RC) — see its output above. No verdict was extracted."
-if [[ $NEEDS_REVIEW -eq 1 ]] && has_text "$GATE_DIR/gate-run.run.out" "is EMPTY"; then
+if [[ $NEEDS_REVIEW -eq 1 && -z "$ONLY" ]] && has_text "$GATE_DIR/gate-run.run.out" "is EMPTY"; then
   ok "the diff range is empty — nothing has landed since the last review, so there is nothing to gate."
   echo "     NO verdict was produced. Push the next commit, then re-run."
   exit 0
@@ -824,6 +849,26 @@ fi
 GATED_SHA=$(tr -d '[:space:]' < "$GATE_DIR/gated.sha" 2>/dev/null || true)
 CODE_PROMPT="$GATE_DIR/check-code-agent-prompt.md"
 VERDICT="$GATE_DIR/codex-verdict.md"
+SPEC_LOG="$GATE_DIR/spec.log"
+SPEC_REPORT="$GATE_DIR/check-spec-report.md"
+SPEC_FAILED=0
+
+# The check-spec leg's report starts at a line `# /check-spec`. A log without one is the leg ending in a
+# context-summary dump (PR 3335): there is nothing to post, and the leg did not pass — it did not run to the end.
+# With one, the report is curated here: that line to the end, minus the runner's own timestamped log lines.
+curate_spec_report() {
+  [[ -f "$SPEC_LOG" ]] || return 0
+  rm -f "$SPEC_REPORT"
+  if ! grep -q '^# /check-spec' "$SPEC_LOG"; then
+    SPEC_FAILED=1
+    warn "check-spec FAILED: $SPEC_LOG has no '# /check-spec' line — the leg ended without a report (a context-summary dump)."
+    return 0
+  fi
+  awk '/^# \/check-spec/ { n = 0 } { l[++n] = $0 } END { for (i = 1; i <= n; i++) if (l[i] !~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]/) print l[i] }' "$SPEC_LOG" > "$SPEC_REPORT" \
+    || die "could not write $SPEC_REPORT"
+  ok "check-spec report -> $SPEC_REPORT ($(wc -l < "$SPEC_REPORT" | tr -d ' ') lines)"
+}
+curate_spec_report
 
 next_steps() {
   local have_cc=0 have_cr=0 have_cs=0 finish
@@ -847,7 +892,10 @@ next_steps() {
     have_cr=1
     echo "  code-review read $VERDICT, curate it as post-cr-$PR.md"
   fi
-  if [[ -f "$GATE_DIR/spec.log" ]]; then
+  if [[ $SPEC_FAILED -eq 1 ]]; then
+    echo "  check-spec  *** FAILED *** the velo-local leg ended without a report ($SPEC_LOG has no '# /check-spec' line). It is NOT a pass, and there is nothing to post."
+    echo "              re-run ONLY that leg:  velo-gate-run $PR $SCOPE --only check-spec"
+  elif [[ -f "$GATE_DIR/spec.log" ]]; then
     have_cs=1
     echo "  check-spec  the velo-local leg's report is the tail of $GATE_DIR/spec.log (a pass is \"found nothing\", not \"nothing is there\") — curate it as post-cs-$PR.md"
   fi
@@ -868,12 +916,26 @@ next_steps() {
   else
     echo "  then        no check-code or code-review report to post for this plan, so nothing for velo-gate-finish — record the verdict with: ${GATE_CMD_ENV}velo-gate $PR --pass|--block"
   fi
+  # The same command with the curated files this run wrote (codex-verdict.md, check-spec-report.md) named in place of the
+  # hand-curated post-*.md. check-code has no auto-curated file, so it keeps its name.
+  if [[ $have_cr -eq 1 || ( $have_cs -eq 1 && -s "$SPEC_REPORT" ) ]]; then
+    local curated=""
+    [[ $have_cc -eq 1 ]] && curated="$curated --check-code post-cc-$PR.md"
+    [[ $have_cr -eq 1 ]] && curated="$curated --code-review $VERDICT"
+    [[ $have_cs -eq 1 && -s "$SPEC_REPORT" ]] && curated="$curated --check-spec $SPEC_REPORT"
+    echo "  curated     $finish$curated"
+  fi
 }
 
+if [[ -n "$ONLY" ]]; then
+  ok "--only $ONLY: re-ran that leg alone — Codex's verdict and the other legs' files are as the last round left them"
+  next_steps
+  exit "$SPEC_FAILED"
+fi
 if [[ $NEEDS_REVIEW -eq 0 ]]; then
   ok "no code-review gate in this plan — there is no Codex verdict to extract"
   next_steps
-  exit 0
+  exit "$SPEC_FAILED"
 fi
 
 echo
@@ -925,3 +987,4 @@ fi
 # Codex is done, so the round is: the second opinion gets a bounded grace, no more.
 reap_second_opinion "$SECOND_GRACE"
 next_steps
+exit "$SPEC_FAILED"

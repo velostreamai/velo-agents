@@ -97,7 +97,17 @@ cat > "$T/stub/launchctl" <<'STUB'
 printf '%s\n' "$*" >> "${LAUNCH_LOG:-/dev/null}"
 exit 0
 STUB
-chmod +x "$T/stub/gh" "$T/stub/git" "$T/stub/df" "$T/stub/launchctl"
+# The host's process table is not a test fixture either: a real worker or reviewer running on the machine that runs the suite
+# must not read as one of the sandbox's. A snapshot of every process (ps -ax...) shows only the lines that name this run's
+# temp dir (where every stand-in process and every sandbox path live); a query by pid, or anything else, goes to the real ps.
+cat > "$T/stub/ps" <<STUB
+#!/bin/bash
+case "\$*" in
+  *-ax*|*" ax"*|-e*|*" -e"*) /bin/ps "\$@" | /usr/bin/grep -F -e "$T" ;;
+  *) exec /bin/ps "\$@" ;;
+esac
+STUB
+chmod +x "$T/stub/gh" "$T/stub/git" "$T/stub/df" "$T/stub/launchctl" "$T/stub/ps"
 
 # ---- a sandbox: HOME, state, trees of both repos, fixtures ----------------------------------------------------------
 sb_use() {   # <dir>: the variables of an existing sandbox; nothing set for the repo (XE), the cwd is the sandbox (CWD)

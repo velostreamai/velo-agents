@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Changed — a failed check-spec leg is loud and re-runs alone; the curated inputs are written for you; a label or assignee change is not spec drift
+
+**Prevents:** (1) a round that looked finished with a check-spec leg that had ended in a context-summary dump (velostream#3335): `velo-gate-run` now calls a `spec.log` with no line starting `# /check-spec` a FAILED leg (loud in the Next block, non-zero exit, no report written) and `velo-gate-run <pr> <scope> --only check-spec` re-runs just that leg (`velo-pr-gate --only check-spec`) without Codex, check-code, the brief, or the round's `gated.sha` and check-code record. (2) Hand-cutting the curated inputs every round: `velo-gate-run` writes `check-spec-report.md` (the last `# /check-spec` line to the end, minus `20YY-MM-DD` log lines) beside `codex-verdict.md` and prints the `velo-gate-finish` command naming both; what is posted does not change. (3) `velo-dispatch` refusing a re-dispatch with `ISSUE MOVED AFTER REVIEW` when only a label or an assignee had changed (the tooling's own edits): when `updatedAt` is after `reviewed.at` it now reads the newest body / title / comment edit and refuses only if that is after the review; an unreadable history still fails closed. (4) `tests/test_repo_env.sh` failing because a real worker was running on the host: the sandbox's `ps` now shows only the sandbox's own processes. `tests/test_gate_spec_leg.sh` pins 1-3 (4 mutation proofs).
+
 ### Changed — the `bench` leg ignores comment-only edits to hot-path files
 
 **Prevents:** a comment-only edit demanding bench evidence (velostream#3330 changed one `///` block in `datasource/iceberg/changelog/emit.rs` and was required to carry a `## Bench` table). A hot-path file now counts toward the leg only when its diff has an added/removed line that is neither blank nor a `//`, `///`, `//!` or `/* */` comment line (non-`.rs` files still count). An unreadable diff counts every matching file, so the leg stays planned. `tests/test_gate_bench_leg.sh` pins comment-only, code, mixed and unreadable-diff cases with mutation proofs.

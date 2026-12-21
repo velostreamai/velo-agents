@@ -668,9 +668,9 @@ print('' if d is None else (json.dumps(d) if isinstance(d,(list,dict)) else d))
   fi
   ok "brief hash matches reviewed.brief_sha256"
 
-  # Spec-vs-issue drift. `updatedAt` moves on edits AND on new comments, which
-  # is what we want: a ruling posted as a comment is the commonest way a brief
-  # goes stale, and it is invisible to every code-based check above.
+  # Spec-vs-issue drift. A body or title edit and a new comment are what count: a ruling
+  # posted as a comment is the commonest way a brief goes stale, and it is invisible to
+  # every code-based check above. updatedAt is only the cheap first screen (see below).
   #
   # This must FAIL CLOSED (#2012 H3). `set -e` is off and stderr is discarded, so
   # a rate-limit, expired token or transient 5xx produced an empty string, the
@@ -681,17 +681,29 @@ print('' if d is None else (json.dumps(d) if isinstance(d,(list,dict)) else d))
   gh returned nothing (rate limit, expired token, or network). Refusing rather
   than skipping: an unanswered drift check is not a passed one."
   if [[ "$ISSUE_UPD" > "$REV_AT" ]]; then
-    die "spec: ISSUE MOVED AFTER REVIEW — the brief may contradict it.
+    # updatedAt also moves on a label or assignee change, and the tooling makes those itself (a dispatch assigns the
+    # issue; a spec review is attested before its worker:* label is added). Those do not touch the brief's intent, so
+    # they are not drift. What is: the body or title edited, a comment posted or edited. The newest of those is read
+    # from GraphQL — and fails closed like the read above: an unanswered question is not a "no".
+    LAST_REAL=$(gh api graphql -f owner="${REPO%%/*}" -f name="${REPO##*/}" -F number="$ISSUE" -f query='
+      query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){
+        createdAt lastEditedAt
+        comments(last:100){nodes{createdAt lastEditedAt}}
+        timelineItems(last:1,itemTypes:[RENAMED_TITLE_EVENT]){nodes{... on RenamedTitleEvent{createdAt}}}}}}' \
+      --jq '[.data.repository.issue | .createdAt, .lastEditedAt, (.comments.nodes[] | .createdAt, .lastEditedAt), (.timelineItems.nodes[] | .createdAt)] | map(select(. != null)) | max // ""' 2>/dev/null)
+    [[ -n "$LAST_REAL" ]] || die "spec: #$ISSUE's updatedAt ($ISSUE_UPD) is after the review ($REV_AT), and its last
+  body / title / comment edit could not be read (gh api graphql returned nothing: rate limit, expired token, or network).
+  Refusing rather than guessing that only a label moved."
+    if [[ "$LAST_REAL" > "$REV_AT" ]]; then
+      die "spec: ISSUE MOVED AFTER REVIEW — the brief may contradict it.
   reviewed.at      = $REV_AT
-  issue updatedAt  = $ISSUE_UPD
+  last body/title/comment edit = $LAST_REAL   (issue updatedAt = $ISSUE_UPD)
   #$ISSUE was edited or commented after this spec was reviewed. Read what
   changed (gh issue view $ISSUE --comments), reconcile the brief, then bump
   reviewed.at. Anchors passing means the CODE did not move; it says nothing
-  about the intent.
-
-  NOTE: a PREVIOUS dispatch of this issue bumps updatedAt by assigning it, so
-  a re-dispatch can trip this on a change the tooling itself made (#2012 L3).
-  Check the timeline before assuming someone edited the issue."
+  about the intent. A label or assignee change alone does not trip this."
+    fi
+    ok "issue updatedAt moved to $ISSUE_UPD after review, by a label/assignee change only (last body/title/comment edit $LAST_REAL)"
   fi
   ok "reviewed by $REV at $REV_AT; issue unchanged since"
 
