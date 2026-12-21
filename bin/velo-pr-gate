@@ -162,7 +162,7 @@ die()  { printf '\n\033[31mERROR:\033[0m %s\n\n' "$1" >&2; exit 1; }
 ok()   { printf '\033[32m  ok\033[0m %s\n' "$1"; }
 warn() { printf '\033[33mwarn:\033[0m %s\n' "$1" >&2; }
 
-PR="${1:-}"; SCOPE=""; EXEC=0; WAIT=0; BRIEF_ONLY=0
+PR="${1:-}"; SCOPE=""; EXEC=0; WAIT=0; BRIEF_ONLY=0; ONLY=""
 # check-code's route. The flag wins over the environment, the environment over the
 # default. DEFAULT free: dispatched by this script on the $0 OpenRouter tier, advisory, so
 # the leg RUNS without anyone remembering to launch it — the sonnet route is a manual step,
@@ -178,6 +178,11 @@ while [[ $i -lt ${#ARGS[@]} ]]; do
     --exec) EXEC=1 ;;
     --wait) WAIT=1 ;;
     --brief-only) BRIEF_ONLY=1 ;;
+    --only)
+      i=$((i + 1))
+      [[ $i -lt ${#ARGS[@]} ]] || die "--only needs a value: check-spec"
+      ONLY="${ARGS[$i]}" ;;
+    --only=*) ONLY="${a#--only=}" ;;
     --check-code-by)
       i=$((i + 1))
       [[ $i -lt ${#ARGS[@]} ]] || die "--check-code-by needs a value: sonnet | opus | deepseek | haiku | glm | free"
@@ -188,6 +193,12 @@ while [[ $i -lt ${#ARGS[@]} ]]; do
   i=$((i + 1))
 done
 [[ "$PR" =~ ^[0-9]+$ ]] || die "usage: velo-pr-gate <pr> <scope-file> [--exec] [--wait] [--brief-only] [--check-code-by sonnet|opus|deepseek|haiku|glm|free] | <pr> --plan"
+# --only re-runs ONE leg of a round whose other legs finished. check-spec is the one that can fail alone: a local
+# model's run ends in a context-summary dump instead of a report, and re-running Codex for it costs a review.
+case "$ONLY" in
+  ""|check-spec) ;;
+  *) die "--only takes 'check-spec', got '$ONLY'" ;;
+esac
 case "$CHECK_CODE_BY" in
   sonnet|opus|deepseek|haiku|glm|free) ;;
   *) die "check-code route must be 'sonnet', 'opus', 'deepseek', 'haiku', 'glm' or 'free', got '$CHECK_CODE_BY' (--check-code-by / VELO_CHECK_CODE)" ;;
@@ -224,6 +235,10 @@ PLAN_GATES=$(grep -v '^#' <<<"$PLAN")
 grep -q 'code-review' <<<"$PLAN_GATES" && NEEDS_REVIEW=1
 grep -q 'check-code'  <<<"$PLAN_GATES" && NEEDS_CODE=1
 grep -q 'check-spec'  <<<"$PLAN_GATES" && NEEDS_SPEC=1
+if [[ "$ONLY" == "check-spec" ]]; then
+  [[ $NEEDS_SPEC -eq 1 ]] || die "--only check-spec: the plan for #$PR has no check-spec gate"
+  NEEDS_REVIEW=0; NEEDS_CODE=0
+fi
 
 if grep -q 'none —' <<<"$PLAN_GATES"; then
   ok "no gates required — docs/tooling only"
@@ -369,10 +384,16 @@ find "$VELO_STATE/gate" -maxdepth 1 -mindepth 1 -type d ! -name '*__*' -mtime +7
 # inside the NEEDS_REVIEW block the way it used to live — so a check-spec-only
 # run (NEEDS_REVIEW=0) still gets a gated.sha, and the printed
 # `velo-gate-post ... --sha` hint further down is never empty for that shape.
+PREV_GATED_SHA=$(cat "$GATE_DIR/gated.sha" 2>/dev/null | tr -d '[:space:]')
 HEAD=$(git -C "$WTPATH" rev-parse --short HEAD 2>/dev/null)
 [[ -n "$HEAD" ]] || die "could not resolve HEAD in $WTPATH"
 printf '%s\n' "$HEAD" > "$GATE_DIR/gated.sha"
 # <<< velo-gated-sha
+# A one-leg re-run does not re-stamp the round: the other legs' reports were made against the sha the round recorded.
+if [[ -n "$ONLY" && -n "${PREV_GATED_SHA:-}" ]]; then
+  printf '%s\n' "$PREV_GATED_SHA" > "$GATE_DIR/gated.sha"
+  [[ "$PREV_GATED_SHA" == "$HEAD" ]] || warn "--only $ONLY ran against $HEAD, but the round's other legs ran against $PREV_GATED_SHA (kept in gated.sha)"
+fi
 
 # check-code's per-run artefacts, cleared on EVERY run so nothing written by an
 # earlier run can describe this one. check-code.by is how velo-gate-post knows to
@@ -383,7 +404,8 @@ printf '%s\n' "$HEAD" > "$GATE_DIR/gated.sha"
 # block is extracted and run on its own by tests/test_pr_gate_launch.sh.
 CODE_BY_FILE="$GATE_DIR/check-code.by"
 CODE_AGENT_PROMPT="$GATE_DIR/check-code-agent-prompt.md"
-rm -f "$CODE_BY_FILE" "$CODE_AGENT_PROMPT"
+# A one-leg re-run keeps them: the check-code leg it does not re-run still needs its record.
+[[ -n "$ONLY" ]] || rm -f "$CODE_BY_FILE" "$CODE_AGENT_PROMPT"
 
 # Set AFTER the dispatches are known to be alive (#2005) — see the end of the
 # script. Marking a PR gate:running for a gate that died on quota is how a PR

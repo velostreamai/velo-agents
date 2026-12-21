@@ -2534,7 +2534,7 @@ prove_run "prime with --brief-only" sc_args \
 prove_run "run with --exec --wait" sc_args \
   'run_gate_task "$SCOPE" --exec --wait' 'run_gate_task "$SCOPE" --wait'
 prove_run "no brief for a spec-only plan" sc_spec_only \
-  'if [[ $NEEDS_REVIEW -eq 1 ]]; then
+  'if [[ $NEEDS_REVIEW -eq 1 && -z "$ONLY" ]]; then
   echo
   echo "── 2/5 brief ──"' 'if true; then
   echo
@@ -2566,8 +2566,8 @@ prove_run "the grace is honoured" sc_reap_grace \
 prove_run "reaped on any exit" sc_reap_on_failure \
   "trap 'reap_second_opinion 0' EXIT" ':'
 prove_run "previous round reaped first" sc_reap_previous_round \
-  'reap_second_opinion 0
-# From here on' '# From here on'
+  '  reap_second_opinion 0
+  # From here on' '  # From here on'
 prove_run "only a runner is killed" sc_reap_not_a_runner \
   '    *velo-openai-agents-runner*|*velo-openrouter-agent*) ;;' '    *) ;;'
 prove_run "a TERM is trapped, so the round is stopped and not simply killed" sc_signal_term_stops_round \
