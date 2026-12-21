@@ -6,6 +6,10 @@ for adding a row here, and the reason each gate exists at all.
 
 Newest first.
 
+### Changed — the `bench` leg ignores comment-only edits to hot-path files
+
+**Prevents:** a comment-only edit demanding bench evidence (velostream#3330 changed one `///` block in `datasource/iceberg/changelog/emit.rs` and was required to carry a `## Bench` table). A hot-path file now counts toward the leg only when its diff has an added/removed line that is neither blank nor a `//`, `///`, `//!` or `/* */` comment line (non-`.rs` files still count). An unreadable diff counts every matching file, so the leg stays planned. `tests/test_gate_bench_leg.sh` pins comment-only, code, mixed and unreadable-diff cases with mutation proofs.
+
 ### Changed — the scope-copy race proof prints what its last attempt did when no try raced red
 
 **Prevents:** a third unexplained red `main` on the same proof (ubuntu 1/4, 2026-12-20: five tries, ~30s each, none red) with nothing to read. The barrier directory and both rounds' output are now on stderr when the mutant never went red; the real script is still required to be green.

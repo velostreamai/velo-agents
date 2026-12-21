@@ -224,7 +224,27 @@ TOUCHES_ORCH=$(grep -cE "$GATE_ORCH_RE" <<<"$FILES" || true)   # which paths tho
 # 10 and for 100 rows-per-record and an `instructions` column. The leg is not dispatched to a model;
 # --pass reads the body, and only a waiver (velo-gate-finish --waive bench=...) stands in for it.
 BENCH_PATH_RE='^src/velostream/(sql/execution|datasource)/'
-TOUCHES_HOT=$(grep -cE "$BENCH_PATH_RE" <<<"$FILES" || true)
+# A file counts only when its diff has a non-blank, non-comment added/removed line (a doc-comment edit
+# demanded a `## Bench` table on velostream#3330). Non-.rs files count as-is. Fail SAFE: a diff that
+# cannot be read counts every matching file, so the leg stays planned.
+hot_code_files() {   # <candidate files, one per line> -> the ones with a non-comment change
+  local cands="$1" diff
+  if ! diff=$(gh pr diff "$PR" --repo "$REPO" 2>/dev/null) || [[ -z "$diff" ]]; then printf '%s\n' "$cands"; return 0; fi
+  awk -v cands="$cands" '
+    BEGIN { n=split(cands, a, "\n"); for (i=1;i<=n;i++) if (a[i]!="") want[a[i]]=1 }
+    /^diff --git / { cur=$0; sub(/^diff --git a\/.* b\//, "", cur); inh=1; seen[cur]=1
+                     if (cur in want && cur !~ /\.rs$/) hit[cur]=1; next }
+    inh && /^@@/ { inh=0; next }
+    inh { next }
+    (cur in want) && /^[+-]/ {
+      l=substr($0,2); gsub(/^[ \t]+|[ \t\r]+$/, "", l)
+      if (l=="" || l ~ /^\/\// || l ~ /^\/\*/ || l ~ /^\*/) next
+      hit[cur]=1
+    }
+    END { for (f in want) if (!(f in seen) || (f in hit)) print f }' <<<"$diff"
+}
+HOT_CANDS=$(grep -E "$BENCH_PATH_RE" <<<"$FILES" || true)
+if [[ -n "$HOT_CANDS" ]]; then TOUCHES_HOT=$(hot_code_files "$HOT_CANDS" | grep -c . || true); else TOUCHES_HOT=0; fi
 BODY=$(jq -r '.body // ""' <<<"$META")
 bench_missing() {   # -> prints what the PR body's bench section lacks; empty when it is complete
   awk '
@@ -281,7 +301,7 @@ build_need() {   # -> NEED; returns 1 (BARS_UNREADABLE / BARS_ERR set) when a li
     NEED+=("check-spec   (parent-tracked PR: the pinned brief's bars are verified; velo-local, free)")
   fi
   if [[ "$TOUCHES_HOT" -gt 0 ]]; then
-    NEED+=("bench        (hot path touched: $TOUCHES_HOT file(s) under sql/execution or datasource; PR body needs a '## Bench' table with 10 and 100 rows-per-record and an instructions column)")
+    NEED+=("bench        (hot path touched: $TOUCHES_HOT file(s) with a non-comment change under sql/execution or datasource; PR body needs a '## Bench' table with 10 and 100 rows-per-record and an instructions column)")
   fi
   return 0
 }
